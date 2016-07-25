@@ -114,17 +114,20 @@ subroutine read_structure(latt_vecs)
 
     real(dp) :: latt_vecs(3,3)
 
+    real(dp) :: latt_const
     integer :: u
 
     open(newunit=u, file='POSCAR', status='old')
 
-    !skips the first two lines
+    !skips the first line
     read(u,*)
-    read(u,*)
+    read(u,*) latt_const
     !reads the lattice vectors
     read(u,*) latt_vecs(:,1)
     read(u,*) latt_vecs(:,2)
     read(u,*) latt_vecs(:,3)
+
+    latt_vecs = latt_vecs * latt_const
     
     close(u)
 

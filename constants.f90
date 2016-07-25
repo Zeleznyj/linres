@@ -4,5 +4,8 @@ implicit none
 integer, parameter:: dp=kind(0.d0)
 real(dp),  parameter :: pi  = 4 * atan (1.0_dp)
 complex(dp), parameter :: ii = dcmplx(0_dp,1_dp)
+real(dp), parameter :: hbar = 6.582119514e-16_dp ![eVs] Reduced Planck's constants
+real(dp), parameter :: eele = 1.6021766208e-19_dp ![C] Elementary charge
+real(dp), parameter :: ev = 1.602176565e-19_dp !eV
 
 end module
