@@ -1,10 +1,11 @@
 module read
 use constants
+use mpi
 implicit none
 
 contains
 
-subroutine read_Hr(Hr_file,n_wann,n_r,r_deg,rpts,Hr)
+subroutine read_Hr(n_wann,n_r,r_deg,rpts,Hr)
     !--------------------------------------------------------------------------
     !Reads the hamiltonian matrix elements in the Wannier basis outputted by
     !wannier 90.
@@ -22,7 +23,6 @@ subroutine read_Hr(Hr_file,n_wann,n_r,r_deg,rpts,Hr)
     !       orbital numbers
     !--------------------------------------------------------------------------
 
-    character(len=100), intent(in) :: Hr_file
     integer, intent(out) :: n_wann
     integer, intent(out) :: n_r
     integer, intent(out), allocatable :: r_deg(:)
@@ -81,6 +81,45 @@ subroutine read_Hr(Hr_file,n_wann,n_r,r_deg,rpts,Hr)
 
 end subroutine
 
+subroutine read_Hr_para(n_wann,n_r,r_deg,rpts,Hr)
+    !--------------------------------------------------------------------------
+    !read_Hr for parallel execution. The first process reads it and sends it to
+    !others.
+    !--------------------------------------------------------------------------
+
+    integer, intent(out) :: n_wann
+    integer, intent(out) :: n_r
+    integer, intent(out), allocatable :: r_deg(:)
+    integer, intent(out), allocatable :: rpts(:,:)
+    complex(dp), allocatable, intent(out) :: Hr(:,:,:)
+
+    integer :: ierr,rank,ntasks
+
+    call mpi_comm_rank(mpi_comm_world,rank,ierr)
+    call mpi_comm_size(mpi_comm_world,ntasks,ierr)
+
+    if (rank == 0) then
+        call read_Hr(n_wann,n_r,r_deg,rpts,Hr)
+    endif
+
+    call mpi_bcast(n_wann,1,mpi_integer,0,mpi_comm_world,ierr)
+    call mpi_bcast(n_r,1,mpi_integer,0,mpi_comm_world,ierr)
+    
+    !if not the root process then we have to allocate the arrays
+    if (rank /= 0) then
+        allocate(r_deg(n_r))
+        allocate(rpts(3,n_r))
+        allocate(Hr(n_r,n_wann,n_wann))
+    endif
+
+    call mpi_bcast(Hr,n_r*n_wann*n_wann,mpi_double_complex,0,mpi_comm_world,ierr)
+    call mpi_bcast(r_deg,n_r,mpi_integer,0,mpi_comm_world,ierr)
+    call mpi_bcast(rpts,n_r*3,mpi_integer,0,mpi_comm_world,ierr)
+
+end subroutine
+
+
+
 subroutine random_Hr(Hr)
     !--------------------------------------------------------------------------
     !Adds random numbers to each component of Hr
@@ -117,7 +156,7 @@ subroutine read_structure(latt_vecs)
     real(dp) :: latt_const
     integer :: u
 
-    open(newunit=u, file='POSCAR', status='old')
+    open(newunit=u, file=struct_file, status='old')
 
     !skips the first line
     read(u,*)

@@ -17,9 +17,17 @@ subroutine read_input(nk,gam,Ef)
     real(dp), intent(out) :: gam
     real(dp), intent(out) :: Ef
 
-    read(input_unit,*) nk
-    read(input_unit,*) gam
-    read(input_unit,*) Ef
+    !read(input_unit,*) nk
+    !read(input_unit,*) gam
+    !read(input_unit,*) Ef
+
+    integer :: u
+
+    open(newunit=u, file=input_file, status='old')
+
+    read(u,*) nk
+    read(u,*) gam
+    read(u,*) Ef
 
 end subroutine
 
