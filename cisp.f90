@@ -55,8 +55,9 @@ endif
 
 X = reshape(integrate_sum_1uc_para(func,9,nk,latt_vecs,rank),[3,3])
 vol = dot_product(latt_vecs(:,1),cross_product(latt_vecs(:,2),latt_vecs(:,3)))
+write(*,*) vol
 !Convert to units of hbar * V / m - it's a spin per unit cell per unit electric field
-X = X * vol / (2*pi)**3 * 1e-10_dp / 2  / eele
+X = X * vol / (2*pi)**3 * 1e-10_dp / 2  / eV
 call mpi_reduce(X,Xtot,9,mpi_double_precision,mpi_sum,0,mpi_comm_world,ierr)
 
 if (rank == 0) then 
