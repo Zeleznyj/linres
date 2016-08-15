@@ -25,6 +25,7 @@ real(dp) :: vol
 integer :: u
 type(input_type) :: inp
 type(projs_type) :: projs
+integer, allocatable :: atoms(:)
 
 character(len=100), parameter :: output_file = 'cisp_out'
 times = 0_dp
@@ -61,6 +62,14 @@ n_fors = inp%n_even + inp%n_odd
 n_projs = max(1,inp%n_projs)
 allocate(X(3,3,n_gam,n_fors,n_projs))
 allocate(Xtot(3,3,n_gam,n_fors,n_projs))
+
+allocate(atoms(n_projs))
+if (inp%n_projs == 0) then
+    atoms(1) = 0
+else
+    atoms = inp%atoms
+endif
+
 
 if (rank == 0) then 
     t3 = mpi_wtime()
@@ -126,7 +135,7 @@ if (rank == 0 ) then
             do l=1,n_gam
                 do m=1,n_fors
                     do n=1,n_projs
-                        write(u,*) i,j,inp%gam(l),m,inp%atoms(n),Xtot(i,j,l,m,n)
+                        write(u,*) i,j,inp%gam(l),m,atoms(n),Xtot(i,j,l,m,n)
                     end do
                 end do
             end do
