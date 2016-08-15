@@ -1,8 +1,10 @@
 module eval_k
 use lapack95
 use blas95
+use mpi
 use constants
 use read, only: read_Hr, read_structure
+use input
 implicit none
 private
 public :: eigen, create_smat, mat_ele,create_Hk2, create_vk2, cisp_inter_k, she_inter_k
@@ -166,15 +168,19 @@ subroutine eigen(A,w)
     real(dp), intent(out), allocatable :: w(:)
 
     integer :: n
+    complex(dp), allocatable :: z(:,:)
 
     n = size(A,1)
     allocate(w(n))
+    allocate(z(n,n))
 
-    call heevd(A,w,'V','L')
+    !call heevd(A,w,'V','L')
+    call heevr(A,w,z=z,uplo='L')
+    A=z
 
 end subroutine
 
-subroutine create_smat(n_wann,smat,proj)
+subroutine create_smat(n_wann,smat,atom,projs)
     !--------------------------------------------------------------------------
     !Defines the matrix of the spin-operator
     !
@@ -185,44 +191,68 @@ subroutine create_smat(n_wann,smat,proj)
     !
     !Args:
     !   n_wann: magnitude of the Hamiltonian
+    !   atom(optional): number of atom on which the spin-operator is projected
+    !       if atom is not present, no projection is done
+    !   projs(optional): must be present if atom is present. defines how the 
+    !       wannier orbitals are localized, which defines how the projections are
+    !       done. This is outputed by read_projs
+    !
     !Returns:
     !   smat: all three components of the Hamiltonian
     !--------------------------------------------------------------------------
 
     integer, intent(in) :: n_wann
     complex(dp), allocatable, intent(out) :: smat(:,:,:)
-    integer, optional, intent(in) :: proj
+    integer, optional, intent(in) :: atom
+    type(projs_type), optional, intent(in) :: projs
 
-    integer :: p
-    integer :: i
+    integer :: i,orb
 
     allocate(smat(n_wann,n_wann,3))
     smat(:,:,:) = 0._dp
     
-    if (.not. present(proj)) then
-        p = -1
-    else
-        p = proj
-        stop 'not implemented'
-    endif
+    if ((.not. present(atom)) .or. (atom == 0)) then
     
-    !sigma_x
-    do i =1,n_wann/2
-        smat(i,n_wann/2+i,1) = 1._dp
-        smat(n_wann/2+i,i,1) = 1._dp
-    end do
+        !sigma_x
+        do i =1,n_wann/2
+            smat(i,n_wann/2+i,1) = 1._dp
+            smat(n_wann/2+i,i,1) = 1._dp
+        end do
 
-    !sigma_y
-    do i =1,n_wann/2
-        smat(i,n_wann/2+i,2) = (0._dp,-1._dp)
-        smat(n_wann/2+i,i,2) = (0._dp,1._dp)
-    end do
+        !sigma_y
+        do i =1,n_wann/2
+            smat(i,n_wann/2+i,2) = (0._dp,-1._dp)
+            smat(n_wann/2+i,i,2) = (0._dp,1._dp)
+        end do
 
-    !sigma_z
-    do i =1,n_wann/2
-        smat(i,i,3) = 1._dp 
-        smat(n_wann/2+i,n_wann/2+i,3) = -1._dp 
-    end do
+        !sigma_z
+        do i =1,n_wann/2
+            smat(i,i,3) = 1._dp 
+            smat(n_wann/2+i,n_wann/2+i,3) = -1._dp 
+        end do
+    
+    else
+        !sigma_x
+        do i =1,projs%n_orbs(atom)/2
+            orb = projs%orbs(i,atom)
+            smat(orb,n_wann/2+orb,1) = 1._dp
+            smat(n_wann/2+orb,orb,1) = 1._dp
+        end do
+
+        !sigma_y
+        do i =1,projs%n_orbs(atom)/2
+            orb = projs%orbs(i,atom)
+            smat(orb,n_wann/2+orb,2) = (0._dp,-1._dp)
+            smat(n_wann/2+orb,orb,2) = (0._dp,1._dp)
+        end do
+
+        !sigma_z
+        do i =1,projs%n_orbs(atom)/2
+            orb = projs%orbs(i,atom)
+            smat(orb,orb,3) = 1._dp 
+            smat(n_wann/2+orb,n_wann/2+orb,3) = -1._dp 
+        end do
+    endif
 
 end subroutine
 
@@ -241,30 +271,23 @@ subroutine mat_ele(mat,evecs,ele)
 
     complex(dp), intent(in) :: mat(:,:)
     complex(dp), intent(in) :: evecs(:,:)
-    complex(dp), intent(out), allocatable :: ele(:,:)
+    complex(dp), intent(out) :: ele(:,:)
 
     integer :: n_wann
     complex(dp), allocatable ::mat2(:,:)
     
     n_wann = size(mat,1)
     allocate(mat2(n_wann,n_wann))
-    allocate(ele(n_wann,n_wann))
 
     call zgemm('N','N',n_wann,n_wann,n_wann,(1.D0,0.D0),mat(:,:),n_wann,evecs(:,:),n_wann,(0.D0,0.D0),mat2(:,:),n_wann)
     call zgemm('C','N',n_wann,n_wann,n_wann,(1.D0,0.D0),evecs(:,:),n_wann,mat2(:,:),n_wann,(0.D0,0.D0),ele(:,:),n_wann)
 
 end subroutine
 
-subroutine cisp_inter_k(k,r_deg,rpts,Hr,gam,Ef,X,ind2,ind1)
+subroutine cisp_inter_k(k,r_deg,rpts,Hr,inp,X,projs,times)
     !--------------------------------------------------------------------------
     !Evaluates the interband CISP at point k. When integrated over k, this
     !gives the interband cisp.
-    !
-    !Notes:
-    !If ind2 and ind1 are not present, the whole tensor is calculated.
-    !If ind2 and ind1 are present then only X(ind1,ind2) are caclulated.
-    !If ind2 is present and ind1 is not, then X(:,ind2) is calculated. This
-    !   takes almost the same amount of time as calculating just one component.
     !
     !Args;
     !   k: the k points
@@ -273,8 +296,6 @@ subroutine cisp_inter_k(k,r_deg,rpts,Hr,gam,Ef,X,ind2,ind1)
     !   Hr: the Wannier Hamiltonian
     !   gam: value of Gamma
     !   Ef: the Fermi level
-    !   ind2(optional): second index of the tensor
-    !   ind1(optional): first index of the tensor
     ! 
     !Returns:
     !   X: containts the cisp tensor
@@ -285,74 +306,198 @@ subroutine cisp_inter_k(k,r_deg,rpts,Hr,gam,Ef,X,ind2,ind1)
     integer, allocatable, intent(in) :: r_deg(:)
     integer, allocatable, intent(in) :: rpts(:,:)
     complex(dp), intent(in) :: Hr(:,:,:)
-    real(dp), intent(in) :: gam
-    real(dp), intent(in) :: Ef
-    real(dp), intent(out) :: X(3,3)
-    integer, optional, intent(in) :: ind1, ind2
+    type(input_type), intent(in) :: inp
+    real(dp), intent(out), allocatable :: X(:,:,:,:,:)
+    type(projs_type), intent(in), optional :: projs
+    real(dp), optional, intent(inout) :: times(10,2)
 
     complex(dp), allocatable :: Hk(:,:)
     complex(dp), allocatable :: vk(:,:,:)
     complex(dp), allocatable :: smat(:,:,:)
     real(dp), allocatable :: w(:)
-    complex(dp), allocatable :: vk_ele(:,:)
-    complex(dp), allocatable :: s_ele(:,:)
+    complex(dp), allocatable :: vk_ele(:,:,:)
+    complex(dp), allocatable :: s_ele(:,:,:)
     integer :: n_wann
+    integer :: n_gam
+    integer :: n_projs
+    integer, allocatable :: atoms(:)
+    integer :: i,j,l,m,n
+    real(dp) :: t
+    real(dp), allocatable :: xo(:,:)
 
-    integer :: i,j
+    if (present(times)) then
+        t = mpi_wtime() 
+        times(6,1) = times(6,1) + t
+    endif
 
-    X(:,:) = 0_dp
+    n_gam = size(inp%gam)
+    n_projs = max(1,inp%n_projs)
+    allocate(X(3,3,n_gam,inp%n_even+inp%n_odd,n_projs))
+    X = 0_dp
 
-        
+    if (present(times)) then
+        t = mpi_wtime() 
+        times(7,1) = times(7,1) + t
+    endif
+
     call create_Hk2(r_deg,rpts,Hr,k,Hk)
+
+    if (present(times)) then
+        t = mpi_wtime() 
+        times(7,2) = times(7,2) + t
+    endif
+
+    if (present(times)) then
+        t = mpi_wtime() 
+        times(8,1) = times(8,1) + t
+    endif
 
     call eigen(Hk,w)
 
+    if (present(times)) then
+        t = mpi_wtime() 
+        times(8,2) = times(8,2) + t
+    endif
+
     n_wann = size(Hk,1)
+    
+    if (present(times)) then
+        t = mpi_wtime() 
+        times(1,1) = times(1,1) + t
+    endif
 
-    call create_smat(n_wann,smat)
+    call create_vk2(r_deg,rpts,Hr,k,vk)
 
-    !if ind1 and ind2 are present calculate only the corresponding index.
-    if (present(ind1) .and. present(ind2)) then
+    if (present(times)) then
+        t = mpi_wtime() 
+        times(1,2) = times(1,2) + t
+    endif
 
-        call create_vk2(r_deg,rpts,Hr,k,vk,ind2)
+    allocate(vk_ele(n_wann,n_wann,3))
+    allocate(s_ele(n_wann,n_wann,n_projs*3))
 
-        call mat_ele(vk(:,:,ind2),Hk,vk_ele)
-        call mat_ele(smat(:,:,ind1),Hk,s_ele)
+    if (present(times)) then
+        t = mpi_wtime() 
+        times(2,1) = times(2,1) + t
+    endif
 
-        X(ind1,ind2) = inter_eval(gam,Ef,w,s_ele,vk_ele)
+    do i=1,3
+        call mat_ele(vk(:,:,i),Hk,vk_ele(:,:,i))
+    end do
 
+    if (present(times)) then
+        t = mpi_wtime() 
+        times(2,2) = times(2,2) + t
+    endif
+
+    allocate(atoms(n_projs))
+    if (inp%n_projs == 0) then
+        atoms(1) = 0
     else
-        !if only ind2 is present then X(:,ind2) is calculated
-        if (present(ind2)) then
+        atoms = inp%atoms
+    endif
 
-             call create_vk2(r_deg,rpts,Hr,k,vk,ind2)
-             call mat_ele(vk(:,:,ind2),Hk,vk_ele)
+    !a loop over the atom projections
+    do n=1,n_projs
 
-             do i=1,3
-                 call mat_ele(smat(:,:,i),Hk,s_ele)
-                 X(i,ind2) = inter_eval(gam,Ef,w,s_ele,vk_ele)
-             end do
+        if (present(times)) then
+            t = mpi_wtime() 
+            times(3,1) = times(3,1) + t
+        endif
 
-        else
-            !if ind2 and ind1 are not present calculate the whole tensor
-            call create_vk2(r_deg,rpts,Hr,k,vk)
-            do i =1,3
+        call create_smat(n_wann,smat,atoms(n),projs)
+
+        if (present(times)) then
+            t = mpi_wtime() 
+            times(3,2) = times(3,2) + t
+        endif
+
+        !loops over the components of the cisp tensor
+        do i =1,3
+
+            if (present(times)) then
+                t = mpi_wtime() 
+                times(4,1) = times(4,1) + t
+            endif
+
+            call mat_ele(smat(:,:,i),Hk,s_ele(:,:,(n-1)*3+i))
+
+            if (present(times)) then
+                t = mpi_wtime() 
+                times(4,2) = times(4,2) + t
+            endif
+            
+        end do
+    end do
+
+    if (present(times)) then
+        t = mpi_wtime() 
+        times(5,1) = times(5,1) + t
+    endif
+
+    allocate(xo(n_projs*3,3))
+    !a loop over all the even formulas
+    do m=1,inp%n_even
+        !for this formula, the gamma dependence is 1/Gamma so we don't have to calculate for
+        !all gammas
+        if (inp%for_even(m) == 1) then
+            xo = even_eval(inp%gam(1),inp%Ef,w,s_ele,vk_ele,inp%for_even(m),inp%eps)
+            do i=1,3
                 do j=1,3
-
-                    call mat_ele(vk(:,:,j),Hk,vk_ele)
-                    call mat_ele(smat(:,:,i),Hk,s_ele)
-
-                    X(i,j) = inter_eval(gam,Ef,w,s_ele,vk_ele)
-
+                    do n=1,n_projs
+                        X(i,j,1,m,n) = xo((n-1)*3+i,j)
+                    end do
                 end do
             end do
+            do l=2,n_gam
+                do i=1,3; do j=1,3
+                    do n=1,n_projs
+                        X(i,j,l,m,n) = X(i,j,1,m,n) * inp%gam(1) / inp%gam(l)
+                    end do
+                end do; end do
+            end do
 
+        !for other formulas we loop over gamma
+        else
+            do l=1,n_gam
+                xo = even_eval(inp%gam(l),inp%Ef,w,s_ele,vk_ele,inp%for_even(m),inp%eps)
+                do i=1,3
+                    do j=1,3
+                        do n=1,n_projs
+                            X(i,j,l,m,n) = xo((n-1)*3+i,j)
+                        end do
+                    end do
+                end do
+            end do
         endif
+    end do
+
+    !a loop over all the odd formulas
+    do m=1,inp%n_odd
+        !a loop over gamma values
+        do l=1,n_gam
+            xo = odd_eval(inp%gam(l),inp%Ef,w,s_ele,vk_ele, inp%for_odd(m))
+            do i=1,3; do j=1,3
+                do n=1,n_projs
+                    X(i,j,l,m+inp%n_even,n) = xo((n-1)*3+i,j)
+                end do
+            end do; end do
+        end do
+    end do
+
+    if (present(times)) then
+        t = mpi_wtime() 
+        times(5,2) = times(5,2) + t
+    endif
+
+    if (present(times)) then
+        t = mpi_wtime() 
+        times(6,2) = times(6,2) + t
     endif
 
 end subroutine
 
-subroutine she_inter_k(k,r_deg,rpts,Hr,gam,Ef,X)
+subroutine she_inter_k(k,r_deg,rpts,Hr,inp,X)
     !--------------------------------------------------------------------------
     !Calcualates the interband spin-hall effect at point k
     !
@@ -375,21 +520,24 @@ subroutine she_inter_k(k,r_deg,rpts,Hr,gam,Ef,X)
     integer, allocatable, intent(in) :: r_deg(:)
     integer, allocatable, intent(in) :: rpts(:,:)
     complex(dp), intent(in) :: Hr(:,:,:)
-    real(dp), intent(in) :: gam
-    real(dp), intent(in) :: Ef
-    real(dp), intent(out) :: X(3,3,3)
+    type(input_type), intent(in) :: inp
+    real(dp), intent(out), allocatable :: X(:,:,:,:,:)
 
     complex(dp), allocatable :: Hk(:,:)
     complex(dp), allocatable :: vk(:,:,:)
     complex(dp), allocatable :: smat(:,:,:)
     complex(dp), allocatable :: svmat(:,:)
     real(dp), allocatable :: w(:)
-    complex(dp), allocatable :: vk_ele(:,:)
-    complex(dp), allocatable :: sv_ele(:,:)
-    integer :: i,j,l
+    complex(dp), allocatable :: vk_ele(:,:,:)
+    complex(dp), allocatable :: sv_ele(:,:,:)
+    integer :: i,j,l,m,n
     integer :: n_wann
+    integer :: n_gam
+    real(dp) :: xo(9,3)
 
-    X(:,:,:) = 0_dp
+    n_gam = size(inp%gam)
+    allocate(X(3,3,3,n_gam,inp%n_even+inp%n_odd))
+    X = 0_dp
         
     call create_Hk2(r_deg,rpts,Hr,k,Hk)
 
@@ -398,6 +546,8 @@ subroutine she_inter_k(k,r_deg,rpts,Hr,gam,Ef,X)
     n_wann = size(Hk,1)
 
     allocate(svmat(n_wann,n_wann))
+    allocate(vk_ele(n_wann,n_wann,3))
+    allocate(sv_ele(n_wann,n_wann,9))
 
     call create_smat(n_wann,smat)
 
@@ -408,17 +558,187 @@ subroutine she_inter_k(k,r_deg,rpts,Hr,gam,Ef,X)
             !calculates 1/2 of anticommutator of s and v
             call gemm(vk(:,:,j),smat(:,:,i),svmat,alpha=dcmplx(0.5_dp),beta=dcmplx(0))
             call gemm(smat(:,:,i),vk(:,:,j),svmat,alpha=dcmplx(0.5_dp),beta=dcmplx(1))
-            call mat_ele(svmat,Hk,sv_ele)
-            do l=1,3
-                call mat_ele(vk(:,:,l),Hk,vk_ele)
-                X(i,j,l) = inter_eval(gam,Ef,w,sv_ele,vk_ele)
+            call mat_ele(svmat,Hk,sv_ele(:,:,3*(i-1)+j))
+        end do
+    end do
+
+    do l=1,3
+        call mat_ele(vk(:,:,l),Hk,vk_ele(:,:,l))
+    end do
+
+    do n=1,inp%n_even
+        if (inp%for_even(n) == 1) then
+            xo  = even_eval(inp%gam(1),inp%Ef,w,sv_ele,vk_ele,inp%for_even(n),inp%eps)
+            do i = 1,3; do j =1,3; do l = 1,3
+                X(i,j,l,1,n) = xo(3*(i-1)+j,l)
+            end do; end do; end do
+            do m=1,n_gam
+                do i = 1,3; do j =1,3; do l = 1,3
+                    X(i,j,l,m,n) = X(i,j,l,1,n) * inp%gam(1) / inp%gam(m)
+                end do; end do; end do
             end do
+        else
+            do m=1,n_gam
+                xo  = even_eval(inp%gam(m),inp%Ef,w,sv_ele,vk_ele,inp%for_even(n),inp%eps)
+                do i = 1,3; do j =1,3; do l = 1,3
+                    X(i,j,l,m,n) = xo(3*(i-1)+j,l)
+                end do; end do; end do
+            end do
+        endif
+    end do
+
+    do n=1,inp%n_odd
+        do m=1,n_gam
+            xo  = odd_eval(inp%gam(m),inp%Ef,w,sv_ele,vk_ele,inp%for_odd(n))
+            do i = 1,3; do j =1,3; do l = 1,3
+                X(i,j,l,m,n+inp%n_even) = xo(3*(i-1)+j,l)
+            end do; end do; end do
         end do
     end do
 
 end subroutine
 
-function inter_eval(gam,Ef,w,mat1,mat2) result(x)
+function even_eval(gam,Ef,w,mat1,mat2,formula,eps) result(x)
+    !--------------------------------------------------------------------------
+    !Evaluates the interband linear response formula at point k.
+    !--------------------------------------------------------------------------
+
+    real(dp), intent(in) :: gam
+    real(dp), intent(in) :: Ef
+    real(dp), intent(in) :: w(:)
+    complex(dp), intent(in) :: mat1(:,:,:)
+    complex(dp), intent(in) :: mat2(:,:,:)
+    integer, intent(in) :: formula
+    real(dp), intent(in), optional :: eps
+
+    real(dp), allocatable :: x(:,:)
+
+    integer :: i,j,n,m,n_wann
+    integer :: nmat1,nmat2
+    real(dp) :: f
+    complex(dp), allocatable :: vec1(:),vec2(:),vec3(:),vec4(:)
+    complex(dp), allocatable :: mat3(:,:)
+    real(dp) :: t(5,2),tt
+    integer, allocatable :: order(:)
+
+    t(1,1) = mpi_wtime()
+    n_wann = size(w)
+    allocate(vec1(n_wann**2),vec2(n_wann**2),vec3(n_wann**2),vec4(n_wann**2))
+    allocate(mat3(n_wann,n_wann))
+
+    nmat1 = size(mat1,3)
+    nmat2 = size(mat2,3)
+
+    if (.not. allocated(x)) then
+        allocate(x(nmat1,nmat2))
+    endif
+    x = 0._dp
+
+    if (formula == 1) then
+        if (.not. present(eps)) stop 'you must provide epsilon'
+        do n=1,n_wann
+            do i=1,nmat1
+                do j=1,nmat2
+                    x(i,j) = x(i,j) + mat1(n,n,i) * mat2(n,n,j) * eps / ( eps**2 + (w(n)-Ef)**2 ) / pi
+                end do
+            end do
+        end do
+        x = x * (-eele) * hbar / (2*gam)
+    elseif (formula == 2) then
+        do n=1,n_wann
+            do m=1,n_wann
+                f = gam**2 / ( ((Ef-w(n))**2 + gam**2) * ((Ef-w(m))**2 + gam**2) )
+                do i=1,nmat1
+                    do j=1,nmat2
+                        x(i,j) = x(i,j) + dble(mat1(n,m,i)*mat2(m,n,j)) * f
+                    end do
+                end do
+            end do
+        end do
+        x = x * eele*hbar/pi
+
+    !just some testing switch
+    elseif (formula == 21) then
+
+        tt = mpi_wtime()
+        t(2,1) = t(2,1) + tt
+        do n=1,n_wann
+            do m=1,n_wann
+                mat3(n,m) =  gam**2 / ( ((Ef-w(n))**2 + gam**2) * ((Ef-w(m))**2 + gam**2) )
+            end do
+        end do
+
+        allocate(order(n_wann**2))
+        do n=1,n_wann**2
+            order=n_wann**2+1-n
+        end do
+        vec3 = reshape(mat3,[n_wann**2])
+        tt = mpi_wtime()
+        t(2,2) = t(2,2) + tt
+
+        do i=1,nmat1
+            do j=1,nmat2
+
+                tt = mpi_wtime()
+                t(3,1) = t(3,1) + tt
+                vec1 = reshape(mat1(:,:,i),[n_wann**2])
+                vec2 = reshape(mat2(:,:,j),[n_wann**2],order=order)
+                tt = mpi_wtime()
+                t(3,2) = t(3,2) + tt
+
+                tt = mpi_wtime()
+                t(4,1) = t(4,1) + tt
+                call vzmul(n_wann**2,vec2,vec3,vec4)
+                x(i,j) = dotu(vec1,vec4)
+                tt = mpi_wtime()
+                t(4,2) = t(4,2) + tt
+
+            end do
+        end do
+
+        write(*,*) 'mat3', t(2,2)-t(2,1)
+        write(*,*) 'reshape', t(3,2)-t(3,1)
+        write(*,*) 'eval', t(4,2)-t(4,1)
+        x = x * eele*hbar/pi
+
+    !just some testing switch
+    elseif (formula == 22) then
+
+!        t(2,1) = mpi_wtime()
+        do n=1,n_wann
+            do m=1,n_wann
+                mat3(n,m) =  gam**2 / ( ((Ef-w(n))**2 + gam**2) * ((Ef-w(m))**2 + gam**2) )
+            end do
+        end do
+
+!        t(2,2) = mpi_wtime()
+
+    !just some testing switch
+        t(3,1) = mpi_wtime()
+        write(*,*) nmat1,nmat2
+        do i=1,nmat1
+            do j=1,nmat2
+
+                do n=1,n_wann
+                    do m=1,n_wann
+                        x(i,j) = x(i,j) + mat1(n,m,i)*mat2(m,n,j)*mat3(n,m)
+                    end do
+                end do
+
+            end do
+        end do
+        t(3,2) = mpi_wtime()
+
+        x = x * eele*hbar/pi
+    elseif (formula /= 0) then
+        stop 'wrong intraband switch'
+    endif
+
+
+end function
+
+
+function odd_eval(gam,Ef,w,mat1,mat2,formula) result(x)
     !--------------------------------------------------------------------------
     !Evaluates the interband linear response formula at point k.
     !
@@ -427,6 +747,7 @@ function inter_eval(gam,Ef,w,mat1,mat2) result(x)
     !   2e\hbar \sum_{n\neq m} Im(mat1_nm * mat2_mn) (gam**2-(E_kn-E_km)**2)
     !       / ((E_kn-E_km)**2+gam**2) ; for n, m such that E_kn < Ef and E_km> Ef
     !   This is equivalent to: 
+
     !   e\hbar \sum_{n\neq m} Im(mat1_nm * mat2_nm)(gam**2-(E_kn-E_km)**2)
     !       / ((E_kn-E_km)**2+gam**2) * (f_kn-f_km)
     !   and also to:
@@ -447,34 +768,63 @@ function inter_eval(gam,Ef,w,mat1,mat2) result(x)
     real(dp), intent(in) :: gam
     real(dp), intent(in) :: Ef
     real(dp), intent(in) :: w(:)
-    complex(dp), intent(in) :: mat1(:,:)
-    complex(dp), intent(in) :: mat2(:,:)
+    complex(dp), intent(in) :: mat1(:,:,:)
+    complex(dp), intent(in) :: mat2(:,:,:)
+    integer, intent(in) :: formula
 
-    real(dp) :: x
+    real(dp), allocatable :: x(:,:)
 
     integer :: n_wann
-    integer :: n,m
-    real(dp) :: f
+    integer :: n,m,i,j
+    integer :: nmat1,nmat2
+    real(dp) :: f,f2,f3
 
     n_wann = size(w)
 
+    nmat1 = size(mat1,3)
+    nmat2 = size(mat2,3)
+
+    allocate(x(nmat1,nmat2))
+
     x = 0._dp
-    do n=1,n_wann
-        do m=1,n_wann
-            if ( n /= m) then
 
-                if ((w(n) < Ef .and. w(m) > Ef)) then
-                    f =  (( w(n) - w(m) ) ** 2.D0 - gam ** 2.D0 ) / ( ( ( w(n) - w(m) ) ** 2.D0 + gam ** 2.D0 ) ** 2.D0 )
-                    x = x + aimag(mat1(n,m)*mat2(m,n)) * f 
-                end if
-
-            endif
+    if (formula == 1) then
+        do n=1,n_wann
+            do m=1,n_wann
+                if ( n /= m) then
+                    if ((w(n) < Ef .and. w(m) > Ef)) then
+                        f =  (( w(n) - w(m) ) ** 2.D0 - gam ** 2.D0 ) / ( ( ( w(n) - w(m) ) ** 2.D0 + gam ** 2.D0 ) ** 2.D0 )
+                        do i=1,nmat1
+                            do j=1,nmat2
+                                x(i,j) = x(i,j) + aimag(mat1(n,m,i)*mat2(m,n,j)) * f 
+                            end do
+                        end do
+                    end if
+                endif
+            end do
         end do
-    end do
-
-    x = x * 2
-    x = x * eele * hbar
-
+        x = x * 2
+        x = x * eele * hbar
+    elseif (formula == 2) then
+        do n=1,n_wann
+            do m=1,n_wann
+                if ( n /= m) then
+                    f =  gam * (w(n)-w(m)) / ( (Ef-w(n)**2 + gam**2) * ((Ef-w(m))**2 + gam**2) )
+                    f2 = 2 * gam / ( (w(n)-w(m)) * ((Ef-w(m))**2 + gam**2) )
+                    f3 = 2 / (w(n)-w(m))**2 * aimag(log((w(m)-Ef-ii*gam) / (w(n)-Ef-ii*gam)))
+                    do i=1,nmat1
+                        do j=1,nmat2
+                            x(i,j) = x(i,j) + aimag(mat1(n,m,i)*mat2(m,n,j)) * (f + f2 + f3) 
+                        end do
+                    end do 
+                endif
+            end do
+        end do
+        x = x * eele * hbar / pi
+    elseif (formula /= 0) then
+        stop 'wrong interband switch'
+    endif
+        
 end function
 
 

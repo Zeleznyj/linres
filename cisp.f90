@@ -8,13 +8,14 @@ use eval_k, only: cisp_inter_k
 use k_integrate, only: cross_product,integrate_sum_1uc_para
 implicit none
 
-integer :: i,j
-real(dp) :: X(3,3)
-real(dp) :: Xtot(3,3)
+integer :: i,j,l,m,n
+real(dp), allocatable :: X(:,:,:,:,:)
+real(dp), allocatable :: Xtot(:,:,:,:,:)
 real(dp) :: t1,t2,t3,t4
+real(dp) :: times(10,2)
 integer :: ierr,rank,ntasks
-integer :: nktot
-integer :: n_wann
+integer :: nktot, n_fors
+integer :: n_wann, n_gam, n_projs
 integer :: n_r
 integer, allocatable :: r_deg(:)
 integer, allocatable :: rpts(:,:)
@@ -22,56 +23,116 @@ complex(dp), allocatable :: Hr(:,:,:)
 real(dp) :: latt_vecs(3,3)
 real(dp) :: vol
 integer :: u
+type(input_type) :: inp
+type(projs_type) :: projs
 
 character(len=100), parameter :: output_file = 'cisp_out'
+times = 0_dp
 
 call mpi_init(ierr)
 call mpi_comm_rank(mpi_comm_world,rank,ierr)
 if (rank == 0) then 
-    call cpu_time(t1)
+    t1 = mpi_wtime()
 endif
 call mpi_comm_size(mpi_comm_world,ntasks,ierr)
 
 call read_Hr_para(n_wann,n_r,r_deg,rpts,Hr)
 if (rank == 0) then 
-    call cpu_time(t2)
+    t2 = mpi_wtime()
 endif
 
 call read_structure(latt_vecs)
 
-call read_input(nk,gam,Ef)
+call read_input(inp)
 
-nktot = nk(1)*nk(2)*nk(3)
+if (inp%n_projs > 0) then
+    call read_projs(projs)
+endif
+
+nktot = inp%nk(1)*inp%nk(2)*inp%nk(3)
 if (rank == 0) then
     if ((nktot/ntasks)*ntasks /= nktot) then
         write(*,*) 'Use commensurate number of kpoints and tasks for best result'
     endif
 endif
 
+n_gam = size(inp%gam)
+n_fors = inp%n_even + inp%n_odd
+n_projs = max(1,inp%n_projs)
+allocate(X(3,3,n_gam,n_fors,n_projs))
+allocate(Xtot(3,3,n_gam,n_fors,n_projs))
 
 if (rank == 0) then 
-    call cpu_time(t3)
+    t3 = mpi_wtime()
 endif
 
-X = reshape(integrate_sum_1uc_para(func,9,nk,latt_vecs,rank),[3,3])
+X = reshape(integrate_sum_1uc_para(func,9*n_gam*n_fors*n_projs,inp%nk,latt_vecs,rank),[3,3,n_gam,n_fors,n_projs])
 vol = dot_product(latt_vecs(:,1),cross_product(latt_vecs(:,2),latt_vecs(:,3)))
-write(*,*) vol
 !Convert to units of hbar * V / m - it's a spin per unit cell per unit electric field
 X = X * vol / (2*pi)**3 * 1e-10_dp / 2  / eV
-call mpi_reduce(X,Xtot,9,mpi_double_precision,mpi_sum,0,mpi_comm_world,ierr)
+call mpi_reduce(X,Xtot,9*n_gam*n_fors*n_projs,mpi_double_precision,mpi_sum,0,mpi_comm_world,ierr)
 
 if (rank == 0) then 
-    call cpu_time(t4)
+    t4 = mpi_wtime()
 endif
 
 if (rank == 0) then
-    open(newunit=u, file=output_file)
+    open(newunit=u, file=output_file, recl=300)
     write(u,*) 'reading input took', t2-t1, 's'
     write(u,*) 'calculaton took', t4-t3, 's'
-    do i =1,3
-        write(u,*) (Xtot(i,j),j=1,3)
+    write(u,*) 'constructing the velocity operator took:', times(1,2)-times(1,1), 's'
+    write(u,*) 'constructing Hk took:', times(7,2)-times(7,1), 's'
+    write(u,*) 'diagonalizing the Hamiltonian took:', times(8,2)-times(8,1), 's'
+    write(u,*) 'constructing the spin-operator (for all projections) took:', times(2,2)-times(2,1), 's'
+    write(u,*) 'matrix elements of velocity took:', times(3,2)-times(3,1), 's'
+    write(u,*) 'matrix elements of spin(for all projections) took:', times(4,2)-times(4,1), 's'
+    write(u,*) 'evaluating all the linear response formulas for all gammas took:', times(5,2)-times(5,1), 's'
+    write(u,*) 'cisp_k total:', times(6,2)-times(6,1), 's'
+    do l=1,n_gam
+        write(u,*) '*****************************'
+        write(u,*) 'Gamma: ', inp%gam(l)
+        do n=1,n_projs
+            if (inp%n_projs > 0 ) then
+                if (inp%atoms(n)==0) then
+                    write(u,*) 'Total:'
+                else
+                    write(u,*) 'Projection on atom', inp%atoms(n)
+                endif
+            endif
+            do m=1,inp%n_even
+                write(u,*) 'Even part, formula: ', inp%for_even(m)
+                do i =1,3
+                    write(u,*) (Xtot(i,j,l,m,n),j=1,3)
+                end do
+                write(u,*)
+            end do
+            do m=1,inp%n_odd
+                write(u,*) 'Odd part, formula: ', inp%for_odd(m)
+                do i =1,3
+                    write(u,*) (Xtot(i,j,l,m+inp%n_even,n),j=1,3)
+                end do
+                write(u,*)
+            end do
+        end do
     end do
 endif
+
+if (rank == 0 ) then
+    write(u,*) 
+    write(u,*) '*****************************'
+    write(u,*) 'Unformatted output:'
+    do i=1,3
+        do j=1,3
+            do l=1,n_gam
+                do m=1,n_fors
+                    do n=1,n_projs
+                        write(u,*) i,j,inp%gam(l),m,inp%atoms(n),Xtot(i,j,l,m,n)
+                    end do
+                end do
+            end do
+        end do
+    end do
+end if
 
 call mpi_finalize(ierr)
 
@@ -82,10 +143,14 @@ contains
         integer, intent(in) :: n
         real(dp) :: func(n)
 
-        real(dp) :: Xo(3,3)
+        real(dp), allocatable :: Xo(:,:,:,:,:)
 
-        call cisp_inter_k(k,r_deg,rpts,Hr,gam,Ef,Xo)
-        func = reshape(Xo,[9])
+        if (inp%n_projs > 0) then 
+            call cisp_inter_k(k,r_deg,rpts,Hr,inp,Xo,projs,times)
+        else
+            call cisp_inter_k(k,r_deg,rpts,Hr,inp,Xo,times=times)
+        endif
+        func = reshape(Xo,[9*n_gam*n_fors*n_projs])
 
     end function
 

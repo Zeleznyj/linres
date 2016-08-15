@@ -13,6 +13,7 @@ real(dp), parameter :: eV = 1.602176565e-19_dp !eV
 character(len=100), parameter :: input_file = 'input'
 character(len=100), parameter :: Hr_file = 'wannier90_hr.dat'
 character(len=100), parameter :: struct_file = 'POSCAR'
+character(len=100), parameter :: projs_file = 'wann_projs'
 
 
 end module
