@@ -809,7 +809,7 @@ function odd_eval(gam,Ef,w,mat1,mat2,formula) result(x)
         do n=1,n_wann
             do m=1,n_wann
                 if ( n /= m) then
-                    f =  gam * (w(n)-w(m)) / ( (Ef-w(n)**2 + gam**2) * ((Ef-w(m))**2 + gam**2) )
+                    f =  gam * (w(n)-w(m)) / ( ((Ef-w(n))**2 + gam**2) * ((Ef-w(m))**2 + gam**2) )
                     f2 = 2 * gam / ( (w(n)-w(m)) * ((Ef-w(m))**2 + gam**2) )
                     f3 = 2 / (w(n)-w(m))**2 * aimag(log((w(m)-Ef-ii*gam) / (w(n)-Ef-ii*gam)))
                     do i=1,nmat1
@@ -820,7 +820,7 @@ function odd_eval(gam,Ef,w,mat1,mat2,formula) result(x)
                 endif
             end do
         end do
-        x = x * eele * hbar / pi
+        x = x * eele * hbar / (2*pi)
     elseif (formula /= 0) then
         stop 'wrong interband switch'
     endif

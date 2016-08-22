@@ -4,8 +4,8 @@ modules = constants.f90 input.f90 read.f90 eval_k.f90 k_integrate.f90
 
 comp_para =  -I${MKLROOT}/include/intel64/lp64 -I${MKLROOT}/include
 
-test.x: ; mpifort -o test.x $(modules) test.f90 -warn all -check all -traceback $(compile) $(link)
-cisp.x: ; mpifort -o cisp.x $(modules) cisp.f90 -warn all -check all -traceback $(compile) $(link)
-she.x: ;  mpifort -o she.x $(modules) she.f90 -warn all -check all -traceback $(compile) $(link)
+test.x: ; mpif90 -o test.x $(modules) test.f90 -warn all -check all -traceback $(compile) $(link)
+cisp.x: ; mpif90 -o cisp.x $(modules) cisp.f90 -warn all -check all -traceback $(compile) $(link)
+she.x: ;  mpif90 -o she.x $(modules) she.f90 -warn all -check all -traceback $(compile) $(link)
 
 
