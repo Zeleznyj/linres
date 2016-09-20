@@ -6,17 +6,19 @@ use eval_k, only: create_Hk2, eigen, create_vk2, mat_ele
 use k_integrate, only: find_recvecs
 implicit none
 
-type(tinput) :: inp
-type(projs_type) :: projs
+type(input_type) :: inp
 integer :: i
 integer :: n_wann
-complex(dp) :: smat(:,:,:)
 
 call read_input(inp)
 
-call read_projs(projs)
 
-n_wann = 124
+write(*,*) inp%linres
+
+if ( inp%linres == 'she' ) then
+    write(*,*) 'jo'
+end if
+
 
 end program
 

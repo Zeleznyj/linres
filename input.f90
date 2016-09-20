@@ -7,6 +7,7 @@ implicit none
 !--------------------------------------------------------------------------
 
 type input_type
+    character(len=100) :: linres
     integer :: nk(3)
     real(dp), allocatable :: gam(:)
     real(dp) :: Ef
@@ -37,6 +38,7 @@ subroutine read_input(inp)
 
     open(newunit=u, file=input_file, status='old')
 
+    read(u,*) inp%linres
     read(u,*) inp%nk
     read(u,*) ngam,gam1,gamf
     read(u,*) inp%Ef

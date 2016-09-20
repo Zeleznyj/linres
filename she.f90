@@ -70,7 +70,7 @@ if (rank == 0) then
 endif
 
 if (rank == 0) then
-    open(newunit=u, file=output_file)
+    open(newunit=u, file=output_file, recl=300)
     write(u,*) 'reading input took', t2-t1, 's'
     write(u,*) 'calculaton took', t4-t3, 's'
     do m=1,n_gam

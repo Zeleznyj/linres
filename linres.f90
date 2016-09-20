@@ -1,10 +1,10 @@
 !This calculates the current-induced spin-polarization
-program cisp
+program linres
 use mpi
 use constants
 use input
 use read, only: read_Hr_para,read_structure
-use eval_k, only: cisp_inter_k
+use eval_k, only: linres_k
 use k_integrate, only: cross_product,integrate_sum_1uc_para
 implicit none
 
@@ -27,7 +27,7 @@ type(input_type) :: inp
 type(projs_type) :: projs
 integer, allocatable :: atoms(:)
 
-character(len=100), parameter :: output_file = 'cisp_out'
+character(len=100), parameter :: output_file = 'linres_out'
 times = 0_dp
 
 call mpi_init(ierr)
@@ -77,8 +77,13 @@ endif
 
 X = reshape(integrate_sum_1uc_para(func,9*n_gam*n_fors*n_projs,inp%nk,latt_vecs,rank),[3,3,n_gam,n_fors,n_projs])
 vol = dot_product(latt_vecs(:,1),cross_product(latt_vecs(:,2),latt_vecs(:,3)))
-!Convert to units of hbar * V / m - it's a spin per unit cell per unit electric field
-X = X * vol / (2*pi)**3 * 1e-10_dp / 2  / eV
+if (inp%linres == 'cisp') then
+    !Convert to units of hbar * V / m - it's a spin per unit cell per unit electric field
+    X = X * vol / (2*pi)**3 * 1e-10_dp / 2  / eV
+elseif (inp%linres == 'cond') then
+    X = X  * (-eele) / (2*pi)**3 * 1e-8_dp / eV / 1e-16_dp
+endif
+
 call mpi_reduce(X,Xtot,9*n_gam*n_fors*n_projs,mpi_double_precision,mpi_sum,0,mpi_comm_world,ierr)
 
 if (rank == 0) then 
@@ -87,8 +92,13 @@ endif
 
 if (rank == 0) then
     open(newunit=u, file=output_file, recl=300)
+    write(u,*) 'total number of k-points', inp%nk(1)*inp%nk(2)*inp%nk(3)
+    write(u,*) 'number of processes', ntasks
     write(u,*) 'reading input took', t2-t1, 's'
-    write(u,*) 'calculaton took', t4-t3, 's'
+    write(u,*) 'calculation took', t4-t3, 's'
+    write(u,*) 'time per 1 process and 1000 k points', (t4-t3) * ntasks / (inp%nk(1)*inp%nk(2)*inp%nk(3))
+    write(u,*) 
+    write(u,*) 'Detailed timings:'
     write(u,*) 'constructing the velocity operator took:', times(1,2)-times(1,1), 's'
     write(u,*) 'constructing Hk took:', times(7,2)-times(7,1), 's'
     write(u,*) 'diagonalizing the Hamiltonian took:', times(8,2)-times(8,1), 's'
@@ -96,7 +106,14 @@ if (rank == 0) then
     write(u,*) 'matrix elements of velocity took:', times(3,2)-times(3,1), 's'
     write(u,*) 'matrix elements of spin(for all projections) took:', times(4,2)-times(4,1), 's'
     write(u,*) 'evaluating all the linear response formulas for all gammas took:', times(5,2)-times(5,1), 's'
-    write(u,*) 'cisp_k total:', times(6,2)-times(6,1), 's'
+    write(u,*) 'linres_k total:', times(6,2)-times(6,1), 's'
+    write(u,*) 
+    if (inp%linres == 'cisp') then
+        write(u,*) 'Units are hbar*V/m'
+    elseif (inp%linres == 'cond') then
+        write(u,*) 'Units are 1/(Ohm*cm)'
+    endif
+
     do l=1,n_gam
         write(u,*) '*****************************'
         write(u,*) 'Gamma: ', inp%gam(l)
@@ -155,9 +172,9 @@ contains
         real(dp), allocatable :: Xo(:,:,:,:,:)
 
         if (inp%n_projs > 0) then 
-            call cisp_inter_k(k,r_deg,rpts,Hr,inp,Xo,projs,times)
+            call linres_k(k,r_deg,rpts,Hr,inp,Xo,projs,times)
         else
-            call cisp_inter_k(k,r_deg,rpts,Hr,inp,Xo,times=times)
+            call linres_k(k,r_deg,rpts,Hr,inp,Xo,times=times)
         endif
         func = reshape(Xo,[9*n_gam*n_fors*n_projs])
 

@@ -7,7 +7,7 @@ use read, only: read_Hr, read_structure
 use input
 implicit none
 private
-public :: eigen, create_smat, mat_ele,create_Hk2, create_vk2, cisp_inter_k, she_inter_k
+public :: eigen, create_smat, mat_ele,create_Hk2, create_vk2, linres_k, she_inter_k
 
 
 contains
@@ -284,7 +284,7 @@ subroutine mat_ele(mat,evecs,ele)
 
 end subroutine
 
-subroutine cisp_inter_k(k,r_deg,rpts,Hr,inp,X,projs,times)
+subroutine linres_k(k,r_deg,rpts,Hr,inp,X,projs,times)
     !--------------------------------------------------------------------------
     !Evaluates the interband CISP at point k. When integrated over k, this
     !gives the interband cisp.
@@ -316,7 +316,7 @@ subroutine cisp_inter_k(k,r_deg,rpts,Hr,inp,X,projs,times)
     complex(dp), allocatable :: smat(:,:,:)
     real(dp), allocatable :: w(:)
     complex(dp), allocatable :: vk_ele(:,:,:)
-    complex(dp), allocatable :: s_ele(:,:,:)
+    complex(dp), allocatable :: op1_ele(:,:,:)
     integer :: n_wann
     integer :: n_gam
     integer :: n_projs
@@ -325,70 +325,88 @@ subroutine cisp_inter_k(k,r_deg,rpts,Hr,inp,X,projs,times)
     real(dp) :: t
     real(dp), allocatable :: xo(:,:)
 
+    !timing6<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
         t = mpi_wtime() 
         times(6,1) = times(6,1) + t
     endif
+    !timing6>>>>>>>>>>>>>>>>>>>>
 
     n_gam = size(inp%gam)
     n_projs = max(1,inp%n_projs)
     allocate(X(3,3,n_gam,inp%n_even+inp%n_odd,n_projs))
     X = 0_dp
 
+    !timing7<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
         t = mpi_wtime() 
         times(7,1) = times(7,1) + t
     endif
+    !timing7>>>>>>>>>>>>>>>>>>>>
 
     call create_Hk2(r_deg,rpts,Hr,k,Hk)
 
+    !timing7<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
         t = mpi_wtime() 
         times(7,2) = times(7,2) + t
     endif
+    !timing7>>>>>>>>>>>>>>>>>>>>
 
+    !timing8<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
         t = mpi_wtime() 
         times(8,1) = times(8,1) + t
     endif
+    !timing8>>>>>>>>>>>>>>>>>>>>
 
     call eigen(Hk,w)
 
+    !timing8<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
         t = mpi_wtime() 
         times(8,2) = times(8,2) + t
     endif
+    !timing8>>>>>>>>>>>>>>>>>>>>
 
     n_wann = size(Hk,1)
     
+    !timing1<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
         t = mpi_wtime() 
         times(1,1) = times(1,1) + t
     endif
+    !timing1>>>>>>>>>>>>>>>>>>>>
 
     call create_vk2(r_deg,rpts,Hr,k,vk)
 
+    !timing1<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
         t = mpi_wtime() 
         times(1,2) = times(1,2) + t
     endif
+    !timing1>>>>>>>>>>>>>>>>>>>>
 
     allocate(vk_ele(n_wann,n_wann,3))
-    allocate(s_ele(n_wann,n_wann,n_projs*3))
+    allocate(op1_ele(n_wann,n_wann,n_projs*3))
 
+    !timing2<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
         t = mpi_wtime() 
         times(2,1) = times(2,1) + t
     endif
+    !timing2>>>>>>>>>>>>>>>>>>>>
 
     do i=1,3
         call mat_ele(vk(:,:,i),Hk,vk_ele(:,:,i))
     end do
 
+    !timing2<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
         t = mpi_wtime() 
         times(2,2) = times(2,2) + t
     endif
+    !timing2>>>>>>>>>>>>>>>>>>>>
 
     allocate(atoms(n_projs))
     if (inp%n_projs == 0) then
@@ -397,43 +415,61 @@ subroutine cisp_inter_k(k,r_deg,rpts,Hr,inp,X,projs,times)
         atoms = inp%atoms
     endif
 
-    !a loop over the atom projections
-    do n=1,n_projs
+    if (inp%linres == 'cisp') then
 
-        if (present(times)) then
-            t = mpi_wtime() 
-            times(3,1) = times(3,1) + t
-        endif
+        !a loop over the atom projections
+        do n=1,n_projs
 
-        call create_smat(n_wann,smat,atoms(n),projs)
+            !timing3<<<<<<<<<<<<<<<<<<<<
+            if (present(times)) then
+                t = mpi_wtime() 
+                times(3,1) = times(3,1) + t
+            endif
+            !timing3>>>>>>>>>>>>>>>>>>>>
 
-        if (present(times)) then
-            t = mpi_wtime() 
-            times(3,2) = times(3,2) + t
-        endif
+            call create_smat(n_wann,smat,atoms(n),projs)
 
-        !loops over the components of the cisp tensor
-        do i =1,3
+            !timing3<<<<<<<<<<<<<<<<<<<<
+            if (present(times)) then
+                t = mpi_wtime() 
+                times(3,2) = times(3,2) + t
+            endif
+            !timing3>>>>>>>>>>>>>>>>>>>>
 
+            !timing4<<<<<<<<<<<<<<<<<<<<
             if (present(times)) then
                 t = mpi_wtime() 
                 times(4,1) = times(4,1) + t
             endif
+            !timing4>>>>>>>>>>>>>>>>>>>>
 
-            call mat_ele(smat(:,:,i),Hk,s_ele(:,:,(n-1)*3+i))
+            !loops over the components of the cisp tensor
+            do i =1,3
+                call mat_ele(smat(:,:,i),Hk,op1_ele(:,:,(n-1)*3+i))
+            end do
 
+            !timing4<<<<<<<<<<<<<<<<<<<<
             if (present(times)) then
                 t = mpi_wtime() 
                 times(4,2) = times(4,2) + t
             endif
-            
-        end do
-    end do
+            !timing4>>>>>>>>>>>>>>>>>>>>
 
+        end do
+
+    else if (inp%linres == 'cond') then
+        op1_ele = vk_ele
+    else
+        write(*,*) inp%linres, 'is a wrong switch'
+        stop 'wrong switch'
+    endif
+
+    !timing5<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
         t = mpi_wtime() 
         times(5,1) = times(5,1) + t
     endif
+    !timing5>>>>>>>>>>>>>>>>>>>>
 
     allocate(xo(n_projs*3,3))
     !a loop over all the even formulas
@@ -441,7 +477,7 @@ subroutine cisp_inter_k(k,r_deg,rpts,Hr,inp,X,projs,times)
         !for this formula, the gamma dependence is 1/Gamma so we don't have to calculate for
         !all gammas
         if (inp%for_even(m) == 1) then
-            xo = even_eval(inp%gam(1),inp%Ef,w,s_ele,vk_ele,inp%for_even(m),inp%eps)
+            xo = even_eval(inp%gam(1),inp%Ef,w,op1_ele,vk_ele,inp%for_even(m),inp%eps)
             do i=1,3
                 do j=1,3
                     do n=1,n_projs
@@ -460,7 +496,7 @@ subroutine cisp_inter_k(k,r_deg,rpts,Hr,inp,X,projs,times)
         !for other formulas we loop over gamma
         else
             do l=1,n_gam
-                xo = even_eval(inp%gam(l),inp%Ef,w,s_ele,vk_ele,inp%for_even(m),inp%eps)
+                xo = even_eval(inp%gam(l),inp%Ef,w,op1_ele,vk_ele,inp%for_even(m),inp%eps)
                 do i=1,3
                     do j=1,3
                         do n=1,n_projs
@@ -476,7 +512,7 @@ subroutine cisp_inter_k(k,r_deg,rpts,Hr,inp,X,projs,times)
     do m=1,inp%n_odd
         !a loop over gamma values
         do l=1,n_gam
-            xo = odd_eval(inp%gam(l),inp%Ef,w,s_ele,vk_ele, inp%for_odd(m))
+            xo = odd_eval(inp%gam(l),inp%Ef,w,op1_ele,vk_ele, inp%for_odd(m))
             do i=1,3; do j=1,3
                 do n=1,n_projs
                     X(i,j,l,m+inp%n_even,n) = xo((n-1)*3+i,j)
@@ -485,15 +521,19 @@ subroutine cisp_inter_k(k,r_deg,rpts,Hr,inp,X,projs,times)
         end do
     end do
 
+    !timing5<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
         t = mpi_wtime() 
         times(5,2) = times(5,2) + t
     endif
+    !timing5>>>>>>>>>>>>>>>>>>>>
 
+    !timing6<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
         t = mpi_wtime() 
         times(6,2) = times(6,2) + t
     endif
+    !timing6>>>>>>>>>>>>>>>>>>>>
 
 end subroutine
 
@@ -655,7 +695,7 @@ function even_eval(gam,Ef,w,mat1,mat2,formula,eps) result(x)
                 end do
             end do
         end do
-        x = x * eele*hbar/pi
+        x = x * (-eele)*hbar/pi
 
     !just some testing switch
     elseif (formula == 21) then
@@ -793,7 +833,7 @@ function odd_eval(gam,Ef,w,mat1,mat2,formula) result(x)
             do m=1,n_wann
                 if ( n /= m) then
                     if ((w(n) < Ef .and. w(m) > Ef)) then
-                        f =  (( w(n) - w(m) ) ** 2.D0 - gam ** 2.D0 ) / ( ( ( w(n) - w(m) ) ** 2.D0 + gam ** 2.D0 ) ** 2.D0 )
+                        f =  (-( w(n) - w(m) ) ** 2.D0 - gam ** 2.D0 ) / ( ( ( w(n) - w(m) ) ** 2.D0 + gam ** 2.D0 ) ** 2.D0 )
                         do i=1,nmat1
                             do j=1,nmat2
                                 x(i,j) = x(i,j) + aimag(mat1(n,m,i)*mat2(m,n,j)) * f 
@@ -809,7 +849,7 @@ function odd_eval(gam,Ef,w,mat1,mat2,formula) result(x)
         do n=1,n_wann
             do m=1,n_wann
                 if ( n /= m) then
-                    f =  gam * (w(n)-w(m)) / ( ((Ef-w(n))**2 + gam**2) * ((Ef-w(m))**2 + gam**2) )
+                    f =  gam * (w(m)-w(n)) / ( ((Ef-w(n))**2 + gam**2) * ((Ef-w(m))**2 + gam**2) )
                     f2 = 2 * gam / ( (w(n)-w(m)) * ((Ef-w(m))**2 + gam**2) )
                     f3 = 2 / (w(n)-w(m))**2 * aimag(log((w(m)-Ef-ii*gam) / (w(n)-Ef-ii*gam)))
                     do i=1,nmat1
