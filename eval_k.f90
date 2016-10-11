@@ -3,152 +3,13 @@ use lapack95
 use blas95
 use mpi
 use constants
-use read, only: read_Hr, read_structure
 use input
+use generic_model
 implicit none
 private
-public :: eigen, create_smat, mat_ele,create_Hk2, create_vk2, linres_k, she_inter_k
-
+public :: eigen, mat_ele,linres_k
 
 contains
-
-subroutine create_Hk2(r_deg,rpts,Hr,k,Hk)
-    !--------------------------------------------------------------------------
-    !Creates the k-dependent Hamiltonian at point k by Fourrier transforming Hr
-    !
-    !Description:
-    !   H_k(n,m) = sum_R exp(i*k*R)H_R(n,m)
-    !
-    !Notes:
-    !   !!!!Only the lower diagonal part of Hk is calculated!!!!
-    !
-    !Args:
-    !   r_deg: degeneracies of the Weigner-Seitz grid points 
-    !   rpts: Weigner-Seitz grid points
-    !   Hr: the Hamiltonian in the basis of Wannier functions
-    !   k: k point
-    !
-    !Returns:
-    !   Hk: the lower diagonal part of Hk
-    !--------------------------------------------------------------------------
-
-    integer, intent(in) :: r_deg(:)
-    integer, intent(in) :: rpts(:,:)
-    complex(dp),  intent(in) :: Hr(:,:,:)
-    real(dp), intent(in) :: k(3)
-    complex(dp), allocatable, intent(out) :: Hk(:,:)
-
-    integer :: n_r !number of R points
-    integer :: n_wann
-    integer :: i,n,m
-    complex(dp), allocatable :: exps_vec(:)
-    real(dp) :: latt_vecs(3,3) !lattice vectors
-    real(dp) :: r(3)
-
-    n_r = size(Hr,1)
-    n_wann = size(Hr,2)
-
-    allocate(Hk(n_wann,n_wann))
-    Hk(:,:) = 0_dp
-
-    allocate(exps_vec(n_r))
-
-    call read_structure(latt_vecs)
-
-    !to speed up the calculation we first calculate exp(i*k*R) and then calculate the fourrier
-    !transform as a dot product
-    do i=1,n_r
-        !express R in cartesian coordinates in the units of Ang
-        r = rpts(1,i) * latt_vecs(:,1) + rpts(2,i) * latt_vecs(:,2) + rpts(3,i) * latt_vecs(:,3) 
-        !the conjugate is here becase dotc also contains a conjg and we dont want that
-        !has to be divided by r_deg, don't really know why
-        exps_vec(i) = conjg(exp(ii*dot_product(r,k)) / r_deg(i))
-    end do
-
-    !only the lower diagonal part is calculated
-    do m=1,n_wann
-        do n=m, n_wann
-            
-            Hk(n,m) = dotc(exps_vec,Hr(:,n,m))
-
-        end do
-    end do
-
-end subroutine
-
-subroutine create_vk2(r_deg,rpts,Hr,k,vk,ind)
-    !--------------------------------------------------------------------------
-    !Creates the velocity operator at point k as a derivative of Hk
-    !
-    !Description:
-    !   Very similar to how Hk is calculated
-    !   v_k(n,m) = 1/hbar * \partial(Hk)\partial(k) = 
-    !       = 1/hbar * sum_R exp(i*k*R)H_R(n,m) * i * R
-    !   When ind is present only the ind component of the velocity operator
-    !   is calculated otherwise all three components are calculated
-    !
-    !Args: (needs output from read_Hr)
-    !   r_deg: Degeneracies of Weigner-Seitz grid points
-    !   rpts: Weigner-Seitz grid points
-    !   Hr: the Wannier Hamiltonian
-    !   k: k point 
-    !   ind (optional): when present, only this component of the v operator is 
-    !       returned
-    !
-    !Returns:
-    !   vk: the velocity operator at point k
-    !--------------------------------------------------------------------------
-
-    integer, intent(in) :: r_deg(:)
-    integer, intent(in) :: rpts(:,:)
-    complex(dp),  intent(in) :: Hr(:,:,:)
-    real(dp), intent(in) :: k(3)
-    integer, intent(in), optional :: ind
-    complex(dp), allocatable, intent(out) :: vk(:,:,:)
-
-    integer :: n_r
-    integer :: n_wann
-    integer :: i,j,n,m
-    complex(dp), allocatable :: exps_vec(:)
-    real(dp) :: latt_vecs(3,3)
-    real(dp) :: r(3)
-
-    n_r = size(Hr,1)
-    n_wann = size(Hr,2)
-
-    allocate(vk(n_wann,n_wann,3))
-    vk(:,:,:) = 0_dp
-    allocate(exps_vec(n_r))
-
-    call read_structure(latt_vecs)
-
-    !create the upper diagonal part of vk
-    do j=1,3
-        if (present(ind)) then !if ind is present and j/=ind skip to the next cycle
-            if (ind /= j) cycle
-        endif
-        do i = 1,n_r
-            r = rpts(1,i) * latt_vecs(:,1) + rpts(2,i) * latt_vecs(:,2) + rpts(3,i) * latt_vecs(:,3)
-            exps_vec(i) = conjg(exp(ii*dot_product(r,k)) * ii * r(j) / r_deg(i))
-        end do
-        do m=1,n_wann
-            do n=m, n_wann
-                vk(n,m,j) = dotc(exps_vec,Hr(:,n,m))
-            end do
-        end do
-
-        !use the fact the vk must be Hermitian to find the lower part
-        do m=2,n_wann
-            do n=1,m-1
-                vk(n,m,j) = conjg(vk(m,n,j)) 
-            end do
-        end do
-    end do
-
-    vk = vk / hbar
-
-end subroutine
-
 
 subroutine eigen(A,w)
     !--------------------------------------------------------------------------
@@ -180,82 +41,6 @@ subroutine eigen(A,w)
 
 end subroutine
 
-subroutine create_smat(n_wann,smat,atom,projs)
-    !--------------------------------------------------------------------------
-    !Defines the matrix of the spin-operator
-    !
-    !Notes: 
-    !   Assumes that first half othe basis functions are spin-up and the other half
-    !   are spin-down.
-    !   dimensionless, i.e. S=sigma. Divide by 2 to get spin in the units of hbar
-    !
-    !Args:
-    !   n_wann: magnitude of the Hamiltonian
-    !   atom(optional): number of atom on which the spin-operator is projected
-    !       if atom is not present, no projection is done
-    !   projs(optional): must be present if atom is present. defines how the 
-    !       wannier orbitals are localized, which defines how the projections are
-    !       done. This is outputed by read_projs
-    !
-    !Returns:
-    !   smat: all three components of the Hamiltonian
-    !--------------------------------------------------------------------------
-
-    integer, intent(in) :: n_wann
-    complex(dp), allocatable, intent(out) :: smat(:,:,:)
-    integer, optional, intent(in) :: atom
-    type(projs_type), optional, intent(in) :: projs
-
-    integer :: i,orb
-
-    allocate(smat(n_wann,n_wann,3))
-    smat(:,:,:) = 0._dp
-    
-    if ((.not. present(atom)) .or. (atom == 0)) then
-    
-        !sigma_x
-        do i =1,n_wann/2
-            smat(i,n_wann/2+i,1) = 1._dp
-            smat(n_wann/2+i,i,1) = 1._dp
-        end do
-
-        !sigma_y
-        do i =1,n_wann/2
-            smat(i,n_wann/2+i,2) = (0._dp,-1._dp)
-            smat(n_wann/2+i,i,2) = (0._dp,1._dp)
-        end do
-
-        !sigma_z
-        do i =1,n_wann/2
-            smat(i,i,3) = 1._dp 
-            smat(n_wann/2+i,n_wann/2+i,3) = -1._dp 
-        end do
-    
-    else
-        !sigma_x
-        do i =1,projs%n_orbs(atom)/2
-            orb = projs%orbs(i,atom)
-            smat(orb,n_wann/2+orb,1) = 1._dp
-            smat(n_wann/2+orb,orb,1) = 1._dp
-        end do
-
-        !sigma_y
-        do i =1,projs%n_orbs(atom)/2
-            orb = projs%orbs(i,atom)
-            smat(orb,n_wann/2+orb,2) = (0._dp,-1._dp)
-            smat(n_wann/2+orb,orb,2) = (0._dp,1._dp)
-        end do
-
-        !sigma_z
-        do i =1,projs%n_orbs(atom)/2
-            orb = projs%orbs(i,atom)
-            smat(orb,orb,3) = 1._dp 
-            smat(n_wann/2+orb,n_wann/2+orb,3) = -1._dp 
-        end do
-    endif
-
-end subroutine
-
 subroutine mat_ele(mat,evecs,ele)
     !--------------------------------------------------------------------------
     !Calculates matrix elements of operator
@@ -284,30 +69,38 @@ subroutine mat_ele(mat,evecs,ele)
 
 end subroutine
 
-subroutine linres_k(k,r_deg,rpts,Hr,inp,X,projs,times)
+subroutine linres_k(k,model,inp,X,projs,times)
     !--------------------------------------------------------------------------
     !Evaluates the interband CISP at point k. When integrated over k, this
     !gives the interband cisp.
     !
     !Args;
     !   k: the k points
-    !   r_deg: Degeneracies of Weigner-Seitz grid points
-    !   rpts: Weigner-Seitz grid points
-    !   Hr: the Wannier Hamiltonian
-    !   gam: value of Gamma
-    !   Ef: the Fermi level
+    !   model (class(gen_model)): can be any class that extends the gen_model
+    !       class. We only need procedures for creating Hk, vk and smat from
+    !       this object.
+    !   inp (type(input_type)): the input type
+    !       contains all the necessary information about parameters of the
+    !       calculation, in particular the gamma values, Fermi level, projections
+    !       and the actual quantity we are calculating
     ! 
     !Returns:
     !   X: containts the cisp tensor
+    !      format: X(i,j,gamma,Ef), where j is always the last component of the
+    !       tensor (that is the component of the second operator in the
+    !       linear response formula) and i labels the first operator components
+    !       in case of cond: i=1,3
+    !       in case of cisp: i=(n-1)*3+l, where n is the number of spin-projection
+    !           and l is the first component of the cisp tensor
+    !       in case of she: i=(l-1)*3 + k, where l,k are the first two components
+    !           of the tensor
     !--------------------------------------------------------------------------
 
 
     real(dp), intent(in) :: k(3)
-    integer, allocatable, intent(in) :: r_deg(:)
-    integer, allocatable, intent(in) :: rpts(:,:)
-    complex(dp), intent(in) :: Hr(:,:,:)
+    class(gen_model) :: model
     type(input_type), intent(in) :: inp
-    real(dp), intent(out), allocatable :: X(:,:,:,:,:)
+    real(dp), intent(out), allocatable :: X(:,:,:,:)
     type(projs_type), intent(in), optional :: projs
     real(dp), optional, intent(inout) :: times(10,2)
 
@@ -317,13 +110,14 @@ subroutine linres_k(k,r_deg,rpts,Hr,inp,X,projs,times)
     real(dp), allocatable :: w(:)
     complex(dp), allocatable :: vk_ele(:,:,:)
     complex(dp), allocatable :: op1_ele(:,:,:)
+    complex(dp), allocatable :: svmat(:,:)
     integer :: n_wann
     integer :: n_gam
     integer :: n_projs
+    integer :: n_op1
     integer, allocatable :: atoms(:)
     integer :: i,j,l,m,n
     real(dp) :: t
-    real(dp), allocatable :: xo(:,:)
 
     !timing6<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
@@ -334,8 +128,8 @@ subroutine linres_k(k,r_deg,rpts,Hr,inp,X,projs,times)
 
     n_gam = size(inp%gam)
     n_projs = max(1,inp%n_projs)
-    allocate(X(3,3,n_gam,inp%n_even+inp%n_odd,n_projs))
-    X = 0_dp
+    n_wann = model%n_orb
+    allocate(svmat(n_wann,n_wann))
 
     !timing7<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
@@ -343,8 +137,9 @@ subroutine linres_k(k,r_deg,rpts,Hr,inp,X,projs,times)
         times(7,1) = times(7,1) + t
     endif
     !timing7>>>>>>>>>>>>>>>>>>>>
-
-    call create_Hk2(r_deg,rpts,Hr,k,Hk)
+    
+    !creates the k-dependent Hamiltonian at point k
+    call model%create_Hk(k,Hk)
 
     !timing7<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
@@ -360,6 +155,7 @@ subroutine linres_k(k,r_deg,rpts,Hr,inp,X,projs,times)
     endif
     !timing8>>>>>>>>>>>>>>>>>>>>
 
+    !finds eigenvalues and eigenfunctions of Hk
     call eigen(Hk,w)
 
     !timing8<<<<<<<<<<<<<<<<<<<<
@@ -369,7 +165,6 @@ subroutine linres_k(k,r_deg,rpts,Hr,inp,X,projs,times)
     endif
     !timing8>>>>>>>>>>>>>>>>>>>>
 
-    n_wann = size(Hk,1)
     
     !timing1<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
@@ -378,7 +173,8 @@ subroutine linres_k(k,r_deg,rpts,Hr,inp,X,projs,times)
     endif
     !timing1>>>>>>>>>>>>>>>>>>>>
 
-    call create_vk2(r_deg,rpts,Hr,k,vk)
+    !constructs the velocity operator
+    call model%create_vk(k,vk)
 
     !timing1<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
@@ -388,7 +184,13 @@ subroutine linres_k(k,r_deg,rpts,Hr,inp,X,projs,times)
     !timing1>>>>>>>>>>>>>>>>>>>>
 
     allocate(vk_ele(n_wann,n_wann,3))
-    allocate(op1_ele(n_wann,n_wann,n_projs*3))
+
+    !n_op1 is the number of first operators in the linear response formula
+    n_op1 = inp%n_op1
+
+    allocate(op1_ele(n_wann,n_wann,n_op1))
+    allocate(X(n_op1,3,n_gam,inp%n_even+inp%n_odd))
+    X = 0_dp
 
     !timing2<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
@@ -397,6 +199,7 @@ subroutine linres_k(k,r_deg,rpts,Hr,inp,X,projs,times)
     endif
     !timing2>>>>>>>>>>>>>>>>>>>>
 
+    !matrix elements of the velocity operator, these are always needed
     do i=1,3
         call mat_ele(vk(:,:,i),Hk,vk_ele(:,:,i))
     end do
@@ -410,11 +213,13 @@ subroutine linres_k(k,r_deg,rpts,Hr,inp,X,projs,times)
 
     allocate(atoms(n_projs))
     if (inp%n_projs == 0) then
+        !if there is no projection, we set it to 0, which means total
         atoms(1) = 0
     else
         atoms = inp%atoms
     endif
 
+    !for cisp we construct the spin-operator for each projection
     if (inp%linres == 'cisp') then
 
         !a loop over the atom projections
@@ -427,7 +232,7 @@ subroutine linres_k(k,r_deg,rpts,Hr,inp,X,projs,times)
             endif
             !timing3>>>>>>>>>>>>>>>>>>>>
 
-            call create_smat(n_wann,smat,atoms(n),projs)
+            call model%create_smat(smat,atoms(n),projs)
 
             !timing3<<<<<<<<<<<<<<<<<<<<
             if (present(times)) then
@@ -458,7 +263,35 @@ subroutine linres_k(k,r_deg,rpts,Hr,inp,X,projs,times)
         end do
 
     else if (inp%linres == 'cond') then
+        !for conductivit the first operator is just the velocity operator
         op1_ele = vk_ele
+    else if (inp%linres == 'she') then
+        !for SHE the first operator is s*v
+
+        !timing3<<<<<<<<<<<<<<<<<<<<
+        if (present(times)) then
+            t = mpi_wtime() 
+            times(3,1) = times(3,1) + t
+        endif
+        !timing3>>>>>>>>>>>>>>>>>>>>
+
+        call model%create_smat(smat)
+
+        !timing3<<<<<<<<<<<<<<<<<<<<
+        if (present(times)) then
+            t = mpi_wtime() 
+            times(3,2) = times(3,2) + t
+        endif
+        !timing3>>>>>>>>>>>>>>>>>>>>
+
+        do i=1,3
+            do j=1,3
+                !calculates 1/2 of anticommutator of s and v
+                call gemm(vk(:,:,j),smat(:,:,i),svmat,alpha=dcmplx(0.5_dp),beta=dcmplx(0))
+                call gemm(smat(:,:,i),vk(:,:,j),svmat,alpha=dcmplx(0.5_dp),beta=dcmplx(1))
+                call mat_ele(svmat,Hk,op1_ele(:,:,3*(i-1)+j))
+            end do
+        end do
     else
         write(*,*) inp%linres, 'is a wrong switch'
         stop 'wrong switch'
@@ -471,39 +304,20 @@ subroutine linres_k(k,r_deg,rpts,Hr,inp,X,projs,times)
     endif
     !timing5>>>>>>>>>>>>>>>>>>>>
 
-    allocate(xo(n_projs*3,3))
     !a loop over all the even formulas
     do m=1,inp%n_even
         !for this formula, the gamma dependence is 1/Gamma so we don't have to calculate for
         !all gammas
         if (inp%for_even(m) == 1) then
-            xo = even_eval(inp%gam(1),inp%Ef,w,op1_ele,vk_ele,inp%for_even(m),inp%eps)
-            do i=1,3
-                do j=1,3
-                    do n=1,n_projs
-                        X(i,j,1,m,n) = xo((n-1)*3+i,j)
-                    end do
-                end do
-            end do
+            X(:,:,1,m) = even_eval(inp%gam(1),inp%Ef,w,op1_ele,vk_ele,inp%for_even(m),inp%eps)
             do l=2,n_gam
-                do i=1,3; do j=1,3
-                    do n=1,n_projs
-                        X(i,j,l,m,n) = X(i,j,1,m,n) * inp%gam(1) / inp%gam(l)
-                    end do
-                end do; end do
+                X(:,:,l,m) = X(:,:,1,m) * inp%gam(1) / inp%gam(l)
             end do
 
         !for other formulas we loop over gamma
         else
             do l=1,n_gam
-                xo = even_eval(inp%gam(l),inp%Ef,w,op1_ele,vk_ele,inp%for_even(m),inp%eps)
-                do i=1,3
-                    do j=1,3
-                        do n=1,n_projs
-                            X(i,j,l,m,n) = xo((n-1)*3+i,j)
-                        end do
-                    end do
-                end do
+                X(:,:,l,m) = even_eval(inp%gam(l),inp%Ef,w,op1_ele,vk_ele,inp%for_even(m),inp%eps)
             end do
         endif
     end do
@@ -512,12 +326,7 @@ subroutine linres_k(k,r_deg,rpts,Hr,inp,X,projs,times)
     do m=1,inp%n_odd
         !a loop over gamma values
         do l=1,n_gam
-            xo = odd_eval(inp%gam(l),inp%Ef,w,op1_ele,vk_ele, inp%for_odd(m))
-            do i=1,3; do j=1,3
-                do n=1,n_projs
-                    X(i,j,l,m+inp%n_even,n) = xo((n-1)*3+i,j)
-                end do
-            end do; end do
+            X(:,:,l,m+inp%n_even) = odd_eval(inp%gam(l),inp%Ef,w,op1_ele,vk_ele, inp%for_odd(m))
         end do
     end do
 
@@ -534,107 +343,6 @@ subroutine linres_k(k,r_deg,rpts,Hr,inp,X,projs,times)
         times(6,2) = times(6,2) + t
     endif
     !timing6>>>>>>>>>>>>>>>>>>>>
-
-end subroutine
-
-subroutine she_inter_k(k,r_deg,rpts,Hr,inp,X)
-    !--------------------------------------------------------------------------
-    !Calcualates the interband spin-hall effect at point k
-    !
-    !Description:
-    !   similar to cisp_inter, only instead of spin operator, the spin-current
-    !   operator is used, defined as Sv_ij = 1/2 S_i*v_j + v_j*S_i 
-
-    !Args:
-    !   k: the k points
-    !   r_deg: Degeneracies of Weigner-Seitz grid points
-    !   rpts: Weigner-Seitz grid points
-    !   Hr: the Wannier Hamiltonian
-    !   gam: value of Gamma
-    !   Ef: the Fermi level
-    ! 
-    !Returns:
-    !   X: containts the she tensor at k point k
-    !--------------------------------------------------------------------------
-    real(dp), intent(in) :: k(3)
-    integer, allocatable, intent(in) :: r_deg(:)
-    integer, allocatable, intent(in) :: rpts(:,:)
-    complex(dp), intent(in) :: Hr(:,:,:)
-    type(input_type), intent(in) :: inp
-    real(dp), intent(out), allocatable :: X(:,:,:,:,:)
-
-    complex(dp), allocatable :: Hk(:,:)
-    complex(dp), allocatable :: vk(:,:,:)
-    complex(dp), allocatable :: smat(:,:,:)
-    complex(dp), allocatable :: svmat(:,:)
-    real(dp), allocatable :: w(:)
-    complex(dp), allocatable :: vk_ele(:,:,:)
-    complex(dp), allocatable :: sv_ele(:,:,:)
-    integer :: i,j,l,m,n
-    integer :: n_wann
-    integer :: n_gam
-    real(dp) :: xo(9,3)
-
-    n_gam = size(inp%gam)
-    allocate(X(3,3,3,n_gam,inp%n_even+inp%n_odd))
-    X = 0_dp
-        
-    call create_Hk2(r_deg,rpts,Hr,k,Hk)
-
-    call eigen(Hk,w)
-
-    n_wann = size(Hk,1)
-
-    allocate(svmat(n_wann,n_wann))
-    allocate(vk_ele(n_wann,n_wann,3))
-    allocate(sv_ele(n_wann,n_wann,9))
-
-    call create_smat(n_wann,smat)
-
-    call create_vk2(r_deg,rpts,Hr,k,vk)
-
-    do i=1,3
-        do j=1,3
-            !calculates 1/2 of anticommutator of s and v
-            call gemm(vk(:,:,j),smat(:,:,i),svmat,alpha=dcmplx(0.5_dp),beta=dcmplx(0))
-            call gemm(smat(:,:,i),vk(:,:,j),svmat,alpha=dcmplx(0.5_dp),beta=dcmplx(1))
-            call mat_ele(svmat,Hk,sv_ele(:,:,3*(i-1)+j))
-        end do
-    end do
-
-    do l=1,3
-        call mat_ele(vk(:,:,l),Hk,vk_ele(:,:,l))
-    end do
-
-    do n=1,inp%n_even
-        if (inp%for_even(n) == 1) then
-            xo  = even_eval(inp%gam(1),inp%Ef,w,sv_ele,vk_ele,inp%for_even(n),inp%eps)
-            do i = 1,3; do j =1,3; do l = 1,3
-                X(i,j,l,1,n) = xo(3*(i-1)+j,l)
-            end do; end do; end do
-            do m=1,n_gam
-                do i = 1,3; do j =1,3; do l = 1,3
-                    X(i,j,l,m,n) = X(i,j,l,1,n) * inp%gam(1) / inp%gam(m)
-                end do; end do; end do
-            end do
-        else
-            do m=1,n_gam
-                xo  = even_eval(inp%gam(m),inp%Ef,w,sv_ele,vk_ele,inp%for_even(n),inp%eps)
-                do i = 1,3; do j =1,3; do l = 1,3
-                    X(i,j,l,m,n) = xo(3*(i-1)+j,l)
-                end do; end do; end do
-            end do
-        endif
-    end do
-
-    do n=1,inp%n_odd
-        do m=1,n_gam
-            xo  = odd_eval(inp%gam(m),inp%Ef,w,sv_ele,vk_ele,inp%for_odd(n))
-            do i = 1,3; do j =1,3; do l = 1,3
-                X(i,j,l,m,n+inp%n_even) = xo(3*(i-1)+j,l)
-            end do; end do; end do
-        end do
-    end do
 
 end subroutine
 
