@@ -8,10 +8,10 @@ linres.x: $(objects) linres.o
 	mpif90 -o linres.x $(objects) linres.o -warn all -check all -traceback $(link)
 
 bands.x: $(objects) bands.o
-	mpif90 -o linres.x $(objects) bands.o -warn all -check all -traceback $(link)
+	mpif90 -o bands.x $(objects) bands.o -warn all -check all -traceback $(link)
 
 mag_moms.x: $(objects) mag_moms.o
-	mpif90 -o linres.x $(objects) mag_moms.o -warn all -check all -traceback $(link)
+	mpif90 -o mag_moms.x $(objects) mag_moms.o -warn all -check all -traceback $(link)
 
 %.o: %.f90
 	mpif90 -c $< $(compile)

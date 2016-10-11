@@ -22,8 +22,6 @@ from sympy.physics.matrices import msigma
 from sympy.physics.quantum import TensorProduct
 from sympy.functions import re,im,exp
 
-from find_nn import find_nn2
-
 class Model:
     """
     This class stores the model.
