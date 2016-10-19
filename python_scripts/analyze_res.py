@@ -17,10 +17,31 @@ Examples:
 """
 import numpy as np
 class result:
-    def __init__(self,npars):
+    def __init__(self,dire='.',fil='linres_out'):
+        """
+        Reads the result.
+
+        Args:
+            dire(string): the directory where the result is located
+        """
+
         self.dat = {}
         self.pars = []
-        self.npars = npars
+        self.npars = 2
+
+        self.file = dire + '/' + fil
+
+        self.output = self.read_output()
+
+        self.gams,self.fors = self.find_pars()
+
+        self.calc,self.nks,self.Ef = self.read_input()
+
+
+        for gam in self.gams:
+            for f in self.fors:
+                X = self.read_tensor(self.calc,gam,f)
+                self.add_tensor((gam,f),X)
 
     def add_tensor(self,pars,tensor):
         if  (type(pars) != tuple) or (len(pars) != self.npars):
@@ -34,131 +55,79 @@ class result:
     def get_tensor(self,pars):
         return self.dat[pars]
 
-def read_output(dire='.',typ='cisp'):
+    def read_output(self):
 
-    if typ == 'cisp':
-        with open(dire+'/linres_out') as f:
-            lines = f.readlines()
-    if typ == 'she':
-        with open(dire+'/she_out') as f:
+        with open(self.file) as f:
             lines = f.readlines()
 
-    for i in range(len(lines)):
-        if 'Unformatted output:' in lines[i]:
-            start = i+1
+        for i in range(len(lines)):
+            if 'Unformatted output:' in lines[i]:
+                start = i+1
 
-    for i in range(start,len(lines)):
-        linc = lines[i].split()
-         
-        if typ == 'cisp':
-            for j in [0,1,3,4]:
+        for i in range(start,len(lines)):
+            linc = lines[i].split()
+             
+            for j in [0,1,3]:
                 linc[j] = int(linc[j])
-            for j in [2,5]:
-                linc[j] = float(linc[j])
-        if typ == 'she':
-            for j in [0,1,2,4]:
-                linc[j] = int(linc[j])
-            for j in [3,5]:
+            for j in [2,4]:
                 linc[j] = float(linc[j])
 
-        lines[i]=linc
+            lines[i]=linc
 
-    return lines, start
+        return lines[start:]
 
-def read_cisp_tensor(gamma,nfor,nproj,dire='.'):
-    X = np.zeros((3,3))
-    lines, start = read_output(dire,typ='cisp')
-    
-    for i in range(start,len(lines)):
-        if abs(lines[i][2]-gamma) < 1e-10 and lines[i][3] == nfor and lines[i][4] == nproj:
-            X[lines[i][0]-1,lines[i][1]-1] = lines[i][5]
+    def read_input(self):
 
-    return X
+        with open(self.file) as f:
+            lines = f.readlines()
 
-def read_she_tensor(gamma,nfor,dire='.'):
-    X = np.zeros((3,3,3))
-    lines, start = read_output(dire,typ='she')
+        for i in range(len(lines)):
+            if 'Input parameters:' in lines[i]:
+                start = i+1
 
-    for i in range(start,len(lines)):
-        if abs(lines[i][3]-gamma) < 1e-10 and lines[i][4] == nfor:
-            X[lines[i][0]-1,lines[i][1]-1,lines[i][2]-1] = lines[i][5]
+        for line in lines:
+            if 'Calculation' in line:
+                calc = line.split(':')[1].rstrip()
+            if 'nk' in line:
+                nks = line.split(':')[1].split()
+                for nk in nks:
+                    nk = int(nk)
+            if 'Ef' in line:
+                Ef = float(line.split(':')[1])
 
-    return X
+        return calc,nks,Ef
 
-def find_pars(dire='.',typ='cisp'):
+    def find_pars(self):
 
-    lines, start = read_output(dire,typ=typ)
+        lines = self.output
 
-    gams = []
-    fors = []
-    projs = []
+        gams = []
+        fors = []
 
-    if typ == 'cisp':
-        gam_ind = 2
-        fors_ind = 3
-    if typ == 'she':
-        gam_ind = 3
-        fors_ind = 4
+        for i in range(len(lines)):
+            #I believe there should be no problems with rounding errors here
+            if lines[i][2] not in gams:
+                gams.append(lines[i][2])
+            if lines[i][3] not in fors:
+                fors.append(lines[i][3])
 
-    for i in range(start,len(lines)):
-        #I believe there should be no problems with rounding errors here
-        if lines[i][gam_ind] not in gams:
-            gams.append(lines[i][gam_ind])
-        if lines[i][fors_ind] not in fors:
-            fors.append(lines[i][fors_ind])
-        if typ == 'cisp':
-            if lines[i][4] not in projs:
-                projs.append(lines[i][4])
+        return gams,fors
 
-    return gams,fors,projs
+    def read_tensor(self,calc,gamma,nfor,dire='.'):
 
-def read_result(dire='.',typ='cisp',res=None):
-    """
-    Reads the result.
+        if calc == 'cisp' or calc == 'cond':
+            X = np.zeros((3,3))
+        if calc == 'she':
+            X = np.zeros((3,3,3))
 
-    Args:
-        dire(string): the directory where the result is located
-        typ(string): type of calculation, 'cisp' for 2 operator 
-            linear response, 'she' for spin-hall effect
-        res(class(result)): add tensors to a previous result
-    """
+        lines = self.output
+        for i in range(len(lines)):
+            if abs(lines[i][2]-gamma) < 1e-10 and lines[i][3] == nfor:
+                if calc == 'cisp' or calc == 'cond':
+                    X[lines[i][0]-1,lines[i][1]-1] = lines[i][4]
+                if calc == 'she':
+                    ind1 = (lines[i][0]-1) / 3
+                    ind2 = lines[i][0]-1 - ind1*3
+                    X[ind1,ind2,lines[i][1]-1] = lines[i][4]
 
-    if res == None:
-        if typ == 'cisp':
-            res = result(4)
-        if typ == 'she':
-            res = result(3)
-
-    gams, fors, projs = find_pars(dire,typ=typ)
-
-    with open(dire+'/input') as f:
-        inp = f.readlines()
-    nk = inp[1].split()[0:3]
-    for i,nki in enumerate(nk):
-        nk[i] = int(nki)
-    nkt = nk[0]*nk[1]*nk[2]
-
-    for gam in gams:
-        for f in fors:
-            if typ == 'cisp':
-                for proj in projs:
-                    X = read_cisp_tensor(gam,f,proj,dire)
-                    res.add_tensor((gam,f,proj,nkt),X)
-            if typ == 'she':
-                X = read_she_tensor(gam,f,dire)
-                res.add_tensor((gam,f,nkt),X)
-
-    res.gams = gams
-    res.fors = fors
-    if typ == 'cisp':
-        res.projs = projs
-    try:
-        res.nks.append(nkt)
-    except:
-        res.nks = [nkt]
-
-    return res
-
-
-
-
+        return X

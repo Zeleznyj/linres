@@ -193,6 +193,21 @@ if (rank == 0) then
     end do
 endif
 
+if ( rank == 0 ) then
+    write(u,*) 
+    write(u,*) '*****************************'
+    write(u,*) 'Input parameters'
+    write(u,*) 'Calculation:', inp%linres
+    write(u,*) 'Model:', inp%model
+    write(u,*) 'nk:', inp%nk(:)
+    write(u,*) 'gamma:', inp%gam(:)
+    write(u,*) 'Ef:', inp%Ef
+    write(u,*) 'Even formulas:', inp%for_even(:)
+    write(u,*) 'odd formulas:', inp%for_odd(:)
+    write(u,*) 'Epsilon:', inp%eps
+    write(u,*) 'Projections:', inp%atoms(:)
+endif
+
 !This just dumps the Xtot array without any formatting (though it is a formatted file in the fortran
 !terminology)
 if (rank == 0 ) then

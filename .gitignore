@@ -1,5 +1,7 @@
 *.x
 .*.un~
 *.mod
+*.o
+*.pyc
 .*.swp
 makefile_*

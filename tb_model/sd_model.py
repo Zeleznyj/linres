@@ -20,25 +20,85 @@ from sympy import sympify as spf
 from sympy import I
 from sympy.physics.matrices import msigma
 from sympy.physics.quantum import TensorProduct
-from sympy.functions import re,im,exp
+from sympy.functions import re,im,exp,Abs
 
 class Model:
     """
     This class stores the model.
 
-    The model can be read from an input file using read_input function.
+    Parameters of the model are read from an input file.
     """
 
-    def __init__(self,B,atoms,t,J,mags,dim):
-        self.B = B
-        self.atoms = atoms
-        self.t = t
-        self.n_atoms = atoms.shape[0]
-        self.J = J
-        self.mags = mags
+    def __init__(self,inp_file):
+        """
+        The parameters of the model are read from inp_file.
+
+        The input file has an .ini like syntax.
+        """
+        config = configparser.ConfigParser()
+        config.read(inp_file)
+
+        dim = int(config['structure']['dim'])
+
         self.dim = dim
 
-        self.debug = False
+        latt = config['structure']['lattice'].split('\n')
+        B = sp.zeros(dim)
+        for i in range(dim):
+            for j in range(dim):
+                B[i,j] = spf(latt[i+1].split()[j])
+
+        B = B * spf(config['structure']['lattice_scale'])
+
+        self.B = B
+
+        n_atoms = int(config['structure']['n_atoms'])
+        atoms = sp.zeros(n_atoms,dim)
+        at = config['structure']['atoms'].split('\n')
+        for i in range(n_atoms):
+            for j in range(dim):
+                atoms[i,j] = spf(at[i+1].split()[j])
+
+        self.n_atoms = atoms.shape[0]
+        self.atoms = atoms
+
+        t = spf(config['tb']['hopping'])
+        J = spf(config['tb']['exchange'])
+        self.t = t
+        self.J = J
+        mags = sp.zeros(n_atoms,3)
+        ms = config['tb']['mag_moms'].split('\n')
+        for i in range(n_atoms):
+            for j in range(3):
+                mags[i,j] = spf(ms[i+1].split()[j])
+
+        #we normalize the magnetic moments
+        for at in range(n_atoms):
+            mags[at,:] = mags[at,:] / mags[at,:].norm()
+
+        self.mags = mags
+
+        if config.has_option('tb','nns'):
+            self.nns = spf(config['tb']['nns'])
+        else:
+            self.nns = 1
+
+        if self.nns > 1:
+            self.nn_scaling = config['tb']['nn_scaling']
+
+        self.debug = True
+
+    def t_scale(self,dist,dist_nn):
+        """
+        If we consider also neighbors beyond the nearest neighbor than we scale the hopping for these.
+
+        """
+
+        if self.nns == 1:
+            return self.t
+        else:
+            if self.nn_scaling == '2':
+                return self.t*dist_nn**2/dist**2
 
     def find_nn(self):
         """
@@ -48,14 +108,16 @@ class Model:
         next to nearest etc.
 
         Returns:
-            nn: A list, which for each atom contains a list of all nearest neighbours.
+            nn: A list, which for each atom contains a list of all nearest neighbours
+                up to nth-nearest neighbors, where n=self.nns.
                 Nearest neighbours have format:
-                [atom_index,(n0,n1),distance]
+                [atom_index,unit cell coordinates of the neighbor,distance,n],
+                where n means order of the neighbor, i.e., it's nth nearest neighbor.
         """
 
         dim = self.dim
 
-        ncells = 2
+        ncells = 2 #ncells determines how many cells we use to look for nearest neighbors
 
         B = self.B
         atoms = self.atoms
@@ -64,7 +126,8 @@ class Model:
 
         def find_position(n,atom_n):
             """
-            Finds position of atom with index atom_n in unit cell n0,n1
+            Finds position of atom with index atom_n in unit cell with coordinates given by n.
+            n is given in fractional coordinates.
             """
 
             #first find position of the atom in the 1. unit cell
@@ -78,46 +141,43 @@ class Model:
                     position[j] += B[i,j]*n[i]
             return position
 
-        def find_distn(neighbs,prev_dist):
-            """
-            Finds the nearest neighbour distance, when prev_dist=0.
-            When prev_dist != 0 then finds the nearest neighbour distance
-            that is larger than prev_dist. This could be used for next nearest...
-            """
-
-            min_dist = sp.oo #at the beginning we set the min_dist to infinity
-            for n in neighbs:
-                if n[2] < min_dist and n[2] > prev_dist:
-                    min_dist = n[2]
-
-            return min_dist
-
-        nn = []
+        #this builds a list, which runs over nearest cells 
         iter1 = range(-ncells,ncells+1,1)
         iterlist = []
         for i in range(dim):
             iterlist.append(iter1)
         cells_iter = list(itertools.product(*iterlist))
+
+        nn = []
+        #loop over all atoms
         for a in range(self.n_atoms):
-            neighbs = []
-            for n in cells_iter:
-                for a2 in range(self.n_atoms):
-                    dist = find_position(n,a2)-find_position([0]*dim,a)
+            neighbs = [] #neighbs contains all neighbors in the cells we consider for each atom
+            for n in cells_iter: #loop over nearest cells
+                for a2 in range(self.n_atoms): #loop over all atoms in given cell
+                    dist = find_position(n,a2)-find_position([0]*dim,a) 
                     neighbs.append([a2,n,dist.norm()])
 
-            min_dist = find_distn(neighbs,0)
-            nn_a = []
+            #we sort the neighbors by distance
+            neighbs = sorted(neighbs, key=lambda tup:tup[2])
+            neighbs.pop(0) #remove the first one since it is the atom itself
+            #count the order of each neighbor
+            for i,ne in enumerate(neighbs):
+                if i == 0:
+                    n_nn = 1
+                else:
+                    if Abs(ne[2]-neighbs[i-1][2]) > 1e-5:
+                        n_nn += 1
+                ne.append(n_nn)
+                
+            #now we select only the nearest neighbors up to order self.nns
+            nn_a = []    
             for ne in neighbs:
-                if ne[2] == min_dist:
+                if self.debug:
+                    if ne[3] < 10:
+                        print ne
+                if ne[3] < self.nns:
                     nn_a.append(ne)
-
             nn.append(nn_a)
-
-        if self.debug:
-            for nes in nn:
-                for n in nes:
-                    print n
-                print ''
 
         return nn
 
@@ -126,30 +186,38 @@ class Model:
         This creates a tight-binding Hamiltonian in a similar format to that of wannier90.
 
         Returns: Hr: format is a dictionary, where each key has a format:
-            (n0,n1,i,j), where n0,n1 are the cell coordinates and i,j are orbital numbers
-            in this cases, there are only two orbitals per atom, spin-up orbital on atom i
-            has orbital number i, spin-down i+n_atoms
+            (n,i,j), where are cell fractional coordinates and i,j are orbital numbers
+            in this case, there are only two orbitals per atom, spin-up orbital on atom i
+            has orbital number i+1, spin-down i+1+n_atoms (we start the counting from 1)
             Hr[n0,n1,i,j] is <0,0,i|H|n0,n1,j>
         """
 
         nn = self.find_nn()
         Hr = {}
+        #first we add the hoppings
         for i in range(self.n_atoms):
+            #finds the nearest neighbor distance
+            dist_nn = nn[i][0][3]
             for neg in nn[i]:
+                #construct the key
                 cell = [0]*self.dim
                 for j in range(self.dim):
                     cell[j] = neg[1][j]
                 cell = tuple(cell)
                 key = (cell,i+1,neg[0]+1)
+                #add the hopping
+                #if we consider more than nearest neighbors than we scale the hopping according
+                #to the distance
                 if key in Hr:
-                    Hr[key] += -self.t
+                    Hr[key] += -self.t_scale(neg[2],dist_nn)
                 else:
-                    Hr[key] = -self.t
+                    Hr[key] = -self.t_scale(neg[2],dist_nn)
+                #the Hamiltonian has to be Hermitian
                 key2 = (cell,i+1+self.n_atoms,neg[0]+1+self.n_atoms)
                 if key2 in Hr:
-                    Hr[key2] += -self.t
+                    Hr[key2] += -self.t_scale(neg[2],dist_nn)
                 else:
-                    Hr[key2] = -self.t
+                    Hr[key2] = -self.t_scale(neg[2],dist_nn)
 
         #this constructs the spin-operators projected on individual atoms
         ms = sp.zeros(self.n_atoms*2)
@@ -159,6 +227,7 @@ class Model:
             for i in range(3):
                 ms += self.mags[at,i]*TensorProduct(msigma(i+1),proj)
 
+        #add the exchange part
         for i in range(self.n_atoms*2):
             for j in range(self.n_atoms*2):
                 cell = (0,)*self.dim
@@ -289,48 +358,6 @@ class Model:
 
         return Hk
 
-
-def read_input(inp_file):
-    """
-    Reads an input file and creates a model object.
-    """
-
-    config = configparser.ConfigParser()
-    config.read(inp_file)
-
-    dim = int(config['structure']['dim'])
-
-    latt = config['structure']['lattice'].split('\n')
-    B = sp.zeros(dim)
-    for i in range(dim):
-        for j in range(dim):
-            B[i,j] = spf(latt[i+1].split()[j])
-
-    B = B * spf(config['structure']['lattice_scale'])
-
-    n_atoms = int(config['structure']['n_atoms'])
-    atoms = sp.zeros(n_atoms,dim)
-    at = config['structure']['atoms'].split('\n')
-    for i in range(n_atoms):
-        for j in range(dim):
-            atoms[i,j] = spf(at[i+1].split()[j])
-
-    t = spf(config['tb']['hopping'])
-    J = spf(config['tb']['exchange'])
-    mags = sp.zeros(n_atoms,3)
-    ms = config['tb']['mag_moms'].split('\n')
-    for i in range(n_atoms):
-        for j in range(3):
-            mags[i,j] = spf(ms[i+1].split()[j])
-
-    #we normalize the magnetic moments
-    for at in range(n_atoms):
-        mags[at,:] = mags[at,:] / mags[at,:].norm()
-
-    model = Model(B,atoms,t,J,mags,dim)
-
-    return model
-
-model = read_input('model.in')
+model = Model('model.in')
 
 model.write_Hr()
