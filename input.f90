@@ -11,7 +11,7 @@ type input_type
     character(len=100) :: model
     integer :: nk(3)
     real(dp), allocatable :: gam(:)
-    real(dp) :: Ef
+    real(dp), allocatable :: Ef(:)
     integer :: n_even
     integer, allocatable :: for_even(:)
     integer :: n_odd
@@ -45,14 +45,34 @@ subroutine read_input(inp)
     real(dp) :: gam1, gamf
     integer :: i
     integer :: u
+    integer :: nEf
+    real(dp) :: de,Ef
+    integer :: iostatus
 
     open(newunit=u, file=input_file, status='old')
 
     read(u,*) inp%linres
     read(u,*) inp%model
     read(u,*) inp%nk
-    read(u,*) ngam,gam1,gamf
-    read(u,*) inp%Ef
+    read(u,*) ngam,gam1,gamf 
+
+    !if ngam is negative then the list of gamma values has to be specified
+    !if it is positive than only inital and final gamma is specified
+    if ( ngam < 0 ) then
+        allocate(inp%gam(-ngam))
+        read(u,*) inp%gam(:)
+    else
+        allocate(inp%gam(ngam))
+        if (ngam == 1) then
+            inp%gam(1) = gam1
+        else
+            do i=1,ngam
+                inp%gam(i) = 10._dp ** ( (log10(gamf)-log10(gam1)) * (i-1)/(ngam-1) + log10(gam1))
+            end do
+      endif
+    endif
+
+    read(u,*) nEf, Ef, dE
     read(u,*) inp%n_even
     allocate(inp%for_even(inp%n_even))
     if (inp%n_even /= 0) read(u,*) inp%for_even
@@ -73,12 +93,16 @@ subroutine read_input(inp)
         read(u,*) inp%atoms
     end if
     
-    allocate(inp%gam(ngam))
-    if (ngam == 1) then
-        inp%gam(1) = gam1
+    if ( mod(nEf,2) == 0 ) then
+        nEf = nEf + 1
+    end if
+    allocate(inp%Ef(nEf))
+    if (nEf == 1) then
+        inp%Ef(1) = Ef
     else
-        do i=1,ngam
-            inp%gam(i) = 10._dp ** ( (log10(gamf)-log10(gam1)) * (i-1)/(ngam-1) + log10(gam1))
+        !we want the number of fermi levels to be odd so that the real Fermi level is in the set
+        do i=1,nEf
+            inp%Ef(i) = Ef-dE + (i-1)/dble(nEf-1) * ( 2*dE )
         end do
     endif
 

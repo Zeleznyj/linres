@@ -100,7 +100,7 @@ subroutine linres_k(k,model,inp,X,projs,times)
     real(dp), intent(in) :: k(3)
     class(gen_model) :: model
     type(input_type), intent(in) :: inp
-    real(dp), intent(out), allocatable :: X(:,:,:,:)
+    real(dp), intent(out), allocatable :: X(:,:,:,:,:)
     type(projs_type), intent(in), optional :: projs
     real(dp), optional, intent(inout) :: times(10,2)
 
@@ -112,11 +112,11 @@ subroutine linres_k(k,model,inp,X,projs,times)
     complex(dp), allocatable :: op1_ele(:,:,:)
     complex(dp), allocatable :: svmat(:,:)
     integer :: n_wann
-    integer :: n_gam
+    integer :: n_gam,nEf
     integer :: n_projs
     integer :: n_op1
     integer, allocatable :: atoms(:)
-    integer :: i,j,l,m,n
+    integer :: i,j,l,m,n,q
     real(dp) :: t
 
     !timing6<<<<<<<<<<<<<<<<<<<<
@@ -127,6 +127,7 @@ subroutine linres_k(k,model,inp,X,projs,times)
     !timing6>>>>>>>>>>>>>>>>>>>>
 
     n_gam = size(inp%gam)
+    nEf = size(inp%Ef)
     n_projs = max(1,inp%n_projs)
     n_wann = model%n_orb
     allocate(svmat(n_wann,n_wann))
@@ -189,7 +190,7 @@ subroutine linres_k(k,model,inp,X,projs,times)
     n_op1 = inp%n_op1
 
     allocate(op1_ele(n_wann,n_wann,n_op1))
-    allocate(X(n_op1,3,n_gam,inp%n_even+inp%n_odd))
+    allocate(X(n_op1,3,n_gam,nEf,inp%n_even+inp%n_odd))
     X = 0_dp
 
     !timing2<<<<<<<<<<<<<<<<<<<<
@@ -308,25 +309,29 @@ subroutine linres_k(k,model,inp,X,projs,times)
     do m=1,inp%n_even
         !for this formula, the gamma dependence is 1/Gamma so we don't have to calculate for
         !all gammas
-        if (inp%for_even(m) == 1) then
-            X(:,:,1,m) = even_eval(inp%gam(1),inp%Ef,w,op1_ele,vk_ele,inp%for_even(m),inp%eps)
-            do l=2,n_gam
-                X(:,:,l,m) = X(:,:,1,m) * inp%gam(1) / inp%gam(l)
-            end do
+        do q=1,nEf
+            if (inp%for_even(m) == 1) then
+                X(:,:,1,q,m) = even_eval(inp%gam(1),inp%Ef(q),w,op1_ele,vk_ele,inp%for_even(m),inp%eps)
+                do l=2,n_gam
+                    X(:,:,l,q,m) = X(:,:,1,q,m) * inp%gam(1) / inp%gam(l)
+                end do
 
-        !for other formulas we loop over gamma
-        else
-            do l=1,n_gam
-                X(:,:,l,m) = even_eval(inp%gam(l),inp%Ef,w,op1_ele,vk_ele,inp%for_even(m),inp%eps)
-            end do
-        endif
+            !for other formulas we loop over gamma
+            else
+                do l=1,n_gam
+                    X(:,:,l,q,m) = even_eval(inp%gam(l),inp%Ef(q),w,op1_ele,vk_ele,inp%for_even(m),inp%eps)
+                end do
+            endif
+        end do
     end do
 
     !a loop over all the odd formulas
     do m=1,inp%n_odd
         !a loop over gamma values
-        do l=1,n_gam
-            X(:,:,l,m+inp%n_even) = odd_eval(inp%gam(l),inp%Ef,w,op1_ele,vk_ele, inp%for_odd(m))
+        do q=1,nEf
+            do l=1,n_gam
+                X(:,:,l,q,m+inp%n_even) = odd_eval(inp%gam(l),inp%Ef(q),w,op1_ele,vk_ele, inp%for_odd(m))
+            end do
         end do
     end do
 

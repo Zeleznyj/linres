@@ -14,14 +14,14 @@ use wann_model_mod
 use tb_model_mod
 implicit none
 
-integer :: i,j,l,m,n,o
-real(dp), allocatable :: X(:,:,:,:)
-real(dp), allocatable :: Xtot(:,:,:,:)
+integer :: i,j,l,m,n,o,q
+real(dp), allocatable :: X(:,:,:,:,:)
+real(dp), allocatable :: Xtot(:,:,:,:,:)
 real(dp) :: t1,t2,t3,t4
 real(dp) :: times(10,2)
 integer :: ierr,rank,ntasks
 integer :: nktot, n_fors
-integer :: n_gam, n_projs
+integer :: n_gam, n_projs, nEf
 real(dp) :: latt_vecs(3,3)
 real(dp) :: vol
 integer :: u
@@ -29,7 +29,7 @@ type(input_type) :: inp
 type(projs_type) :: projs
 integer, allocatable :: atoms(:)
 class(gen_model), allocatable :: model
-character(len=100), parameter :: version = '0.1.0'
+character(len=100), parameter :: version = '0.2.0'
 
 character(len=100), parameter :: output_file = 'linres_out'
 times = 0_dp
@@ -75,10 +75,11 @@ if (rank == 0) then
 endif
 
 n_gam = size(inp%gam)
+nEf = size(inp%Ef)
 n_fors = inp%n_even + inp%n_odd
 n_projs = max(1,inp%n_projs)
-allocate(X(inp%n_op1,3,n_gam,n_fors))
-allocate(Xtot(inp%n_op1,3,n_gam,n_fors))
+allocate(X(inp%n_op1,3,n_gam,nEf,n_fors))
+allocate(Xtot(inp%n_op1,3,n_gam,nEf,n_fors))
 
 allocate(atoms(n_projs))
 if (inp%n_projs == 0) then
@@ -87,13 +88,13 @@ else
     atoms = inp%atoms
 endif
 
-
 if (rank == 0) then 
     t3 = mpi_wtime()
 endif
 
 !integrate the linear response formular over k
-X = reshape(integrate_sum_1uc_para(func,inp%n_op1*3*n_gam*n_fors,inp%nk,latt_vecs,rank),[inp%n_op1,3,n_gam,n_fors])
+X = reshape(integrate_sum_1uc_para(func,inp%n_op1*3*n_gam*nEf*n_fors,inp%nk,latt_vecs,rank),&
+    [inp%n_op1,3,n_gam,nEf,n_fors])
 vol = dot_product(latt_vecs(:,1),cross_product(latt_vecs(:,2),latt_vecs(:,3)))
 !convert to correct units
 if (inp%linres == 'cisp') then
@@ -109,7 +110,7 @@ elseif (inp%linres == 'she') then
     X = X * 10**8 /2 / (2*pi)**3
 endif
 
-call mpi_reduce(X,Xtot,inp%n_op1*3*n_gam*n_fors,mpi_double_precision,mpi_sum,0,mpi_comm_world,ierr)
+call mpi_reduce(X,Xtot,inp%n_op1*3*n_gam*nEf*n_fors,mpi_double_precision,mpi_sum,0,mpi_comm_world,ierr)
 
 if (rank == 0) then 
     t4 = mpi_wtime()
@@ -147,47 +148,53 @@ if (rank == 0) then
     do l=1,n_gam
         write(u,*) '*****************************'
         write(u,*) 'Gamma: ', inp%gam(l)
-        do n=1,n_projs
-            if (inp%n_projs > 0 ) then
-                if (inp%atoms(n)==0) then
-                    write(u,*) 'Total:'
-                else
-                    write(u,*) 'Projection on atom', inp%atoms(n)
-                endif
+        do q=1,nEf
+            if ( nEf > 1) then
+                write(u,*)
+                write(u,*) 'fermi level:', inp%Ef(q)
             endif
-            do m=1,inp%n_even
-                write(u,*) 'Even part, formula: ', inp%for_even(m)
-                if (inp%linres == 'cond' .or. inp%linres == 'cisp') then
-                    do i =1,3
-                        write(u,*) (Xtot((n-1)*3+i,j,l,m),j=1,3)
-                    end do
-                else if (inp%linres == 'she') then
-                    do i=1,3
-                        write(u,*) 'spin_component', i
-                        do j=1,3
-                            write(u,*) (Xtot((i-1)*3+j,o,l,m),o=1,3)
+            do n=1,n_projs
+                if (inp%n_projs > 0 ) then
+                    if (inp%atoms(n)==0) then
+                        write(u,*) 'Total:'
+                    else
+                        write(u,*) 'Projection on atom', inp%atoms(n)
+                    endif
+                endif
+                do m=1,inp%n_even
+                    write(u,*) 'Even part, formula: ', inp%for_even(m)
+                    if (inp%linres == 'cond' .or. inp%linres == 'cisp') then
+                        do i =1,3
+                            write(u,*) (Xtot((n-1)*3+i,j,l,q,m),j=1,3)
                         end do
-                        write(u,*)
-                    end do
-                end if
-                write(u,*)
-            end do
-            do m=1,inp%n_odd
-                write(u,*) 'Odd part, formula: ', inp%for_odd(m)
-                if (inp%linres == 'cond' .or. inp%linres == 'cisp') then
-                    do i =1,3
-                        write(u,*) (Xtot((n-1)*3+i,j,l,m+inp%n_even),j=1,3)
-                    end do
-                else if (inp%linres == 'she') then
-                    do i=1,3
-                        write(u,*) 'spin_component', i
-                        do j=1,3
-                            write(u,*) (Xtot((i-1)*3+j,o,l,m+inp%n_even),o=1,3)
+                    else if (inp%linres == 'she') then
+                        do i=1,3
+                            write(u,*) 'spin_component', i
+                            do j=1,3
+                                write(u,*) (Xtot((i-1)*3+j,o,l,q,m),o=1,3)
+                            end do
+                            write(u,*)
                         end do
-                        write(u,*)
-                    end do
-                end if
-                write(u,*)
+                    end if
+                    write(u,*)
+                end do
+                do m=1,inp%n_odd
+                    write(u,*) 'Odd part, formula: ', inp%for_odd(m)
+                    if (inp%linres == 'cond' .or. inp%linres == 'cisp') then
+                        do i =1,3
+                            write(u,*) (Xtot((n-1)*3+i,j,l,q,m+inp%n_even),j=1,3)
+                        end do
+                    else if (inp%linres == 'she') then
+                        do i=1,3
+                            write(u,*) 'spin_component', i
+                            do j=1,3
+                                write(u,*) (Xtot((i-1)*3+j,o,l,q,m+inp%n_even),o=1,3)
+                            end do
+                            write(u,*)
+                        end do
+                    end if
+                    write(u,*)
+                end do
             end do
         end do
     end do
@@ -201,7 +208,7 @@ if ( rank == 0 ) then
     write(u,*) 'Model:', inp%model
     write(u,*) 'nk:', inp%nk(:)
     write(u,*) 'gamma:', inp%gam(:)
-    write(u,*) 'Ef:', inp%Ef
+    write(u,*) 'Ef:', inp%Ef(:)
     write(u,*) 'Even formulas:', inp%for_even(:)
     write(u,*) 'odd formulas:', inp%for_odd(:)
     write(u,*) 'Epsilon:', inp%eps
@@ -217,8 +224,10 @@ if (rank == 0 ) then
     do i=1,inp%n_op1
         do j=1,3
             do l=1,n_gam
-                do m=1,n_fors
-                    write(u,*) i,j,inp%gam(l),m,Xtot(i,j,l,m)
+                do q=1,nEf
+                    do m=1,n_fors
+                        write(u,*) i,j,inp%gam(l),inp%Ef(q),m,Xtot(i,j,l,q,m)
+                    end do
                 end do
             end do
         end do
@@ -235,14 +244,14 @@ contains
         integer, intent(in) :: n
         real(dp) :: func(n)
 
-        real(dp), allocatable :: Xo(:,:,:,:)
+        real(dp), allocatable :: Xo(:,:,:,:,:)
 
         if (inp%n_projs > 0) then 
             call linres_k(k,model,inp,Xo,projs,times)
         else
             call linres_k(k,model,inp,Xo,times=times)
         endif
-        func = reshape(Xo,[inp%n_op1*3*n_gam*n_fors])
+        func = reshape(Xo,[inp%n_op1*3*n_gam*nEf*n_fors])
 
     end function
 

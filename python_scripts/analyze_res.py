@@ -16,7 +16,144 @@ Examples:
         res.get_result((0.001,2,100**3))
 """
 import numpy as np
+
+def read_result(dire='.',fil='linres_out'):
+    dire + '/' + fil
+    with open(dire + '/' + fil) as f:
+        lines = f.readlines()
+
+    for line in lines:
+        if 'Version' in line:
+            version = line.split(':')[1].strip()
+
+    if version == '0.1.0':
+        return result_0_1_0(dire,fil)
+    elif version == '0.2.0':
+        return result(dire,fil)
+    else:
+        print 'unknown version'
+
 class result:
+    def __init__(self,dire='.',fil='linres_out'):
+        """
+        Reads the result.
+
+        Args:
+            dire(string): the directory where the result is located
+        """
+
+        self.dat = {}
+        self.pars = []
+        self.npars = 3
+
+        self.file = dire + '/' + fil
+
+        self.output = self.read_output()
+
+        self.gams,self.fors,self.Efs = self.find_pars()
+
+        self.calc,self.nks = self.read_input()
+
+
+        for i,gam in enumerate(self.gams):
+            for j,Ef in enumerate(self.Efs):
+                for f in self.fors:
+                    X = self.read_tensor(self.calc,gam,Ef,f)
+                    self.add_tensor((i,j,f),X)
+
+    def add_tensor(self,pars,tensor):
+        if  (type(pars) != tuple) or (len(pars) != self.npars):
+            raise TypeError
+        self.dat[pars] = tensor
+        if pars in self.pars:
+            print 'Tensor for this pars is already present!'
+            print 'pars:', pars
+        else:
+            self.pars.append(pars)
+
+    def get_tensor(self,pars):
+        return self.dat[pars]
+
+    def read_output(self):
+
+        with open(self.file) as f:
+            lines = f.readlines()
+
+        for i in range(len(lines)):
+            if 'Unformatted output:' in lines[i]:
+                start = i+1
+
+        for i in range(start,len(lines)):
+            linc = lines[i].split()
+             
+            for j in [0,1,4]:
+                linc[j] = int(linc[j])
+            for j in [2,3,5]:
+                linc[j] = float(linc[j])
+
+            lines[i]=linc
+
+        return lines[start:]
+
+    def read_input(self):
+
+        with open(self.file) as f:
+            lines = f.readlines()
+
+        for i in range(len(lines)):
+            if 'Input parameters:' in lines[i]:
+                start = i+1
+
+        for line in lines:
+            if 'Calculation' in line:
+                calc = line.split(':')[1].rstrip()
+            if 'nk' in line:
+                nks = line.split(':')[1].split()
+                for nk in nks:
+                    nk = int(nk)
+
+        return calc,nks
+
+    def find_pars(self):
+
+        lines = self.output
+
+        gams = []
+        fors = []
+        Efs = []
+
+        for i in range(len(lines)):
+            #I believe there should be no problems with rounding errors here
+            if lines[i][2] not in gams:
+                gams.append(lines[i][2])
+            if lines[i][3] not in Efs:
+                Efs.append(lines[i][3])
+            if lines[i][4] not in fors:
+                fors.append(lines[i][4])
+
+
+        return gams,fors,Efs
+
+    def read_tensor(self,calc,gamma,Ef,nfor,dire='.'):
+
+        if calc == 'cisp' or calc == 'cond':
+            X = np.zeros((3,3))
+        if calc == 'she':
+            X = np.zeros((3,3,3))
+
+        lines = self.output
+        for i in range(len(lines)):
+            if abs(lines[i][2]-gamma) < 1e-10 and abs(lines[i][3]-Ef) < 1e-10 and lines[i][4] == nfor:
+                if calc == 'cisp' or calc == 'cond':
+                    X[lines[i][0]-1,lines[i][1]-1] = lines[i][5]
+                if calc == 'she':
+                    ind1 = (lines[i][0]-1) / 3
+                    ind2 = lines[i][0]-1 - ind1*3
+                    X[ind1,ind2,lines[i][1]-1] = lines[i][5]
+
+        return X
+
+class result_0_1_0:
     def __init__(self,dire='.',fil='linres_out'):
         """
         Reads the result.

@@ -4,4 +4,6 @@
 *.o
 *.pyc
 .*.swp
+.*.swo
 makefile_*
+tests/*
