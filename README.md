@@ -1,4 +1,4 @@
-Build by
+## Build by ##
 
 ```
 #!bash
@@ -6,7 +6,7 @@ Build by
 make
 ```
 
-Input file format:
+## Input file format: ##
 
 ```
 #!bash
@@ -27,7 +27,7 @@ n_projs # number of projections on atoms
 list of atom indeces # 0 means total
 ```
 
-Input for the sd_model is given in an .ini like syntax. There are two sections [structure] and [tb]. Within each section order of the keywords is irrelevant. Keywords and values are separated by =
+## Input for the sd_model ## is given in an .ini like syntax. There are two sections [structure] and [tb]. Within each section order of the keywords is irrelevant. Keywords and values are separated by =. The filename is model.in
 
 [structure]
 
@@ -78,3 +78,12 @@ mag_moms =
      1.732 -1  0  
     -1.732 -1  0 
 ```
+## Run ##
+
+```
+#!
+
+ linres.x
+```
+
+ this produces a linres_out file.
