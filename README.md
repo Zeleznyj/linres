@@ -19,9 +19,8 @@ E_f # the fermi level
 n_even #number of even formulas to evaluate
 formula_1 ... # a list of the even formulas, 1 means Boltzman, 2 means the constant Gamma formula
 n_odd #number of odd formulas to evaluate
-formula_1, formula_2... # can be either 1 or 2
+formula_1 ...  # can be either 1 or 2
 epsilon # used for delta function broadening
 n_projs # number of projections on atoms
 list of atom indeces # 0 means total
 ```
-
