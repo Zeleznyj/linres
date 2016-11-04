@@ -17,7 +17,7 @@ from backports import configparser
 import itertools
 import sympy as sp
 from sympy import sympify as spf
-from sympy import I
+from sympy import I,N
 from sympy.physics.matrices import msigma
 from sympy.physics.quantum import TensorProduct
 from sympy.functions import re,im,exp,Abs
@@ -175,7 +175,7 @@ class Model:
                 if self.debug:
                     if ne[3] < 10:
                         print ne
-                if ne[3] < self.nns:
+                if ne[3] <= self.nns:
                     nn_a.append(ne)
             nn.append(nn_a)
 
@@ -311,9 +311,11 @@ class Model:
                 R = sp.zeros(1,3)
                 at_a = (key[2]-1) % self.n_atoms
                 at_b = (key[1]-1) % self.n_atoms
-                for i in range(3):
+                for i in range(self.dim):
                     R[i] += key[0][i] - self.atoms[at_b,i]  + self.atoms[at_a,i]
                     f.write(str(float(R[i]))+'  ')
+                for i in range(self.dim,3):
+                    f.write('0  ')
                 
                 f.write(str(key[1])+'  ')
                 f.write(str(key[2])+'  ')
