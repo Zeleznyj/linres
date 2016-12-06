@@ -13,6 +13,9 @@ use generic_model
 use constants
 use input
 use blas95
+use mpi
+
+implicit none
 
 type, extends (gen_model) :: wann_model
 
@@ -21,21 +24,74 @@ type, extends (gen_model) :: wann_model
     integer, allocatable :: rpts(:,:)
     complex(dp), allocatable :: Hr(:,:,:)
 
+    logical :: use_x
+
+    real(dp), allocatable :: pos(:,:)
+    complex(dp), allocatable :: vr(:,:,:,:)
+
     contains
         procedure :: init
         procedure :: create_smat
         procedure :: create_Hk
         procedure :: create_vk
+        procedure, private :: read_pos
+        procedure, private :: create_vr
+        procedure, private :: find_r
 end type
 
 contains
 
+subroutine read_pos(self)
+    !--------------------------------------------------------------------------
+    !reads the wannier centers from a file
+    !--------------------------------------------------------------------------
+
+    class(wann_model) :: self
+
+    integer :: u
+    integer :: i
+
+    allocate(self%pos(3,self%n_orb))
+    
+    open(newunit=u, file='input_wann', status='old')
+
+    rewind u
+
+    read(u,*) 
+
+    do i=1,self%n_orb
+        read(u,*) self%pos(:,i)
+    end do
+
+end subroutine
 
 subroutine init(self)
     !--------------------------------------------------------------------------
     !Reads the hamiltonian matrix elements in the Wannier basis outputted by
     !wannier 90.
     !
+    !Also reads the input_wann file, if present.
+    !The first line of this file contains an integer stored as f_type, which controls the behavior of the model
+    !   following options are implemented:
+    !   0: the default - H(k)_nm = \sum \exp(i*k*R) H(R)_nm; v(k) is a k-derivative of H(k)
+    !   1: the Fourrier transform contains also positions of orbitals:
+    !       H(k)_nm = \sum \exp(i*k*R+r_m-r_n) H(R)_nm
+    !       v(k) is a k-deriveative: v(k)_nm = 1/hbar \sum \exp(i*k*R+r_m-r_n)*i*(R+r_m-r_n) H(R)_nm
+    !   2: the standard Fourrier transform, but v(k) is not a k-derivative
+    !       H(k)_nm = \sum \exp(i*k*R) H(R)_nm
+    !       v(k)_nm = 1/hbar \sum \exp(i*k*R)*i*(R+r_m-r_n) H(R)_nm
+    !  -1: The position matrix is used to calculate [H,x] in the wannier basis, which is then Fourrier transformed
+    !  -2: Same as -1, but some cutoffs are implemented to speed up calculating the commutator. Only position matrix
+    !       elements between orbitals in cells at most 2 unit cells apart (in each direction) are considered
+    !  -3: only the diagonal elements of positio matrix are considered. This should give results comparable to 1 and 2.
+    !  -4: The commutator is calculated but only position matrix elements within the first unit cell are considered
+    !If f_type > 0 the input_wann file must contain positions of all wannier orbitals (can be generate by
+    !   define_projs --print-pos)
+    !f_type 1 and 2 should give the same results - this seems to be satisfied pretty well
+    !f_type -1 and -2 should also give pretty similar result, which is also satisfied
+    !f_type -3 should give very close result to 1 and 2 - this also seems to be satisfied
+    !f_type -4 should in most cases be pretty similar to -1 and -2
+
     !Returns  (module variables):
     !   n_orb (integer): number of Wannier functions used
     !   n_r (integer): number of Wigner-Seitz grid points
@@ -44,11 +100,14 @@ subroutine init(self)
     !   Hr (complex(:,:,:)): the Hamiltonian matrix elements stored as:
     !       the first index is the point number (as in rpts), the other two are
     !       orbital numbers
+    !   pos (real(n_wann,3)): the positions of wannier orbitals (only if f_type > 0)
+    !   vr (complex(n_r,n_wann,n_wann,3)) : the velocity operator in the wannier basis,
+    !       only if f_type < 0
     !--------------------------------------------------------------------------
 
     class(wann_model) :: self
 
-    integer :: u
+    integer :: u,k
     integer :: i
     integer :: nl
     integer :: stat
@@ -57,12 +116,37 @@ subroutine init(self)
     integer :: r_i
     integer :: orb1,orb2
     real(dp) :: val(2)
+    integer :: ux
+    integer :: rank,ierr
+    logical :: ex
 
     open(newunit=u, file=Hr_file, status='old')
+
+    inquire(file='input_wann',exist=ex)
+    if (ex) then
+        open(newunit=k, file='input_wann', status='old')
+
+        read(k,*) ux
+        if (ux < 0) then
+            self%use_x = .true.
+        else 
+            self%use_x = .false.
+        end if
+        self%f_type = ux
+    else
+        self%f_type = 0
+        write(*,*) 'WARNING: input_wann file not present!'
+        write(*,*) 'setting f_type to 0'
+        write(*,*) 'this is in many cases accurate, but can cause problems'
+    end if
 
     read(u,*) 
     read(u,*) self%n_orb
     read(u,*) self%n_r
+
+    if (self%f_type > 0) then
+        call self%read_pos()
+    end if
 
     n_wann = self%n_orb
 
@@ -100,6 +184,19 @@ subroutine init(self)
         self%Hr(r_i,orb1,orb2) = cmplx(val(1),val(2))
 
     end do
+
+    close(k)
+
+    if (self%use_x) then
+        call mpi_comm_rank(mpi_comm_world,rank,ierr)
+        if (rank == 0) then
+            call self%create_vr()
+        end if
+        if (rank /= 0) then
+            allocate(self%vr(self%n_r,self%n_orb,self%n_orb,3))
+        end if
+        call mpi_bcast(self%vr,3*self%n_r*self%n_orb*self%n_orb,mpi_double_complex,0,mpi_comm_world,ierr)
+    end if
 
     close(u)
 
@@ -160,7 +257,11 @@ subroutine create_Hk(self,k,Hk)
     do m=1,n_wann
         do n=m, n_wann
             
-            Hk(n,m) = dotc(exps_vec,self%Hr(:,n,m))
+            if (self%f_type == 1) then
+                Hk(n,m) = exp(ii*dot_product(k,self%pos(:,m) - self%pos(:,n))) * dotc(exps_vec,self%Hr(:,n,m))
+            else 
+                Hk(n,m) =  dotc(exps_vec,self%Hr(:,n,m))
+            end if
 
         end do
     end do
@@ -198,46 +299,322 @@ subroutine create_vk(self,k,vk,ind)
     integer :: n_r
     integer :: n_wann
     integer :: i,j,n,m
-    complex(dp), allocatable :: exps_vec(:)
+    complex(dp), allocatable :: exps_vec(:),exps_vec2(:)
     real(dp) :: latt_vecs(3,3)
-    real(dp) :: r(3)
+    real(dp) :: r(3),rh(3)
 
     n_r = size(self%Hr,1)
     n_wann = self%n_orb
 
     allocate(vk(n_wann,n_wann,3))
     vk(:,:,:) = 0_dp
-    allocate(exps_vec(n_r))
 
     call read_structure(latt_vecs)
 
-    !create the upper diagonal part of vk
-    do j=1,3
-        if (present(ind)) then !if ind is present and j/=ind skip to the next cycle
-            if (ind /= j) cycle
-        endif
+    if (self%use_x) then
+
+        allocate(exps_vec(n_r))
         do i = 1,n_r
             r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3)
-            exps_vec(i) = conjg(exp(ii*dot_product(r,k)) * ii * r(j) / self%r_deg(i))
+            exps_vec(i) = conjg(exp(ii*dot_product(r,k))  / self%r_deg(i))
         end do
-        do m=1,n_wann
-            do n=m, n_wann
-                vk(n,m,j) = dotc(exps_vec,self%Hr(:,n,m))
+        do j=1,3
+            if (present(ind)) then !if ind is present and j/=ind skip to the next cycle
+                if (ind /= j) cycle
+            endif
+            do m=1,n_wann
+                do n=m, n_wann
+                    vk(n,m,j) = dotc(exps_vec,self%vr(:,n,m,j))
+                end do
+            end do
+            !use the fact the vk must be Hermitian to find the lower part
+            do m=2,n_wann
+                do n=1,m-1
+                    vk(n,m,j) = conjg(vk(m,n,j)) 
+                end do
             end do
         end do
 
-        !use the fact the vk must be Hermitian to find the lower part
-        do m=2,n_wann
-            do n=1,m-1
-                vk(n,m,j) = conjg(vk(m,n,j)) 
+    else
+
+        if (self%f_type == 0) then
+
+            allocate(exps_vec(n_r))
+            !create the upper diagonal part of vk
+            do j=1,3
+                if (present(ind)) then !if ind is present and j/=ind skip to the next cycle
+                    if (ind /= j) cycle
+                endif
+                do i = 1,n_r
+                    r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3)
+                    exps_vec(i) = conjg(exp(ii*dot_product(r,k)) * ii * r(j) / self%r_deg(i))
+                end do
+                do m=1,n_wann
+                    do n=m, n_wann
+                        vk(n,m,j) = dotc(exps_vec,self%Hr(:,n,m))
+                    end do
+                end do
+
+                !use the fact the vk must be Hermitian to find the lower part
+                do m=2,n_wann
+                    do n=1,m-1
+                        vk(n,m,j) = conjg(vk(m,n,j)) 
+                    end do
+                end do
+            end do
+
+        else if (self%f_type == 1) then
+
+            allocate(exps_vec(n_r))
+            allocate(exps_vec2(n_r))
+            do j=1,3
+                if (present(ind)) then !if ind is present and j/=ind skip to the next cycle
+                    if (ind /= j) cycle
+                endif
+                do i = 1,n_r
+                    r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3)
+                    exps_vec(i) = conjg(exp(ii*dot_product(r,k)) * ii * r(j) / self%r_deg(i))
+                    exps_vec2(i) = conjg(exp(ii*dot_product(r,k)) / self%r_deg(i))
+                end do
+                do m=1,n_wann
+                    do n=m, n_wann
+                        rh = ( self%pos(:,m)-self%pos(:,n) )
+                        vk(n,m,j) = dotc(exps_vec,self%Hr(:,n,m)) * exp(ii*dot_product(k,rh)) + &
+                            dotc(exps_vec2,self%Hr(:,n,m)) * exp(ii*dot_product(k,rh)) * ii * rh(j)
+                    end do
+                end do
+
+                !use the fact the vk must be Hermitian to find the lower part
+                do m=2,n_wann
+                    do n=1,m-1
+                        vk(n,m,j) = conjg(vk(m,n,j)) 
+                    end do
+                end do
+            end do
+
+        else if (self%f_type == 2) then
+
+            allocate(exps_vec(n_r))
+            allocate(exps_vec2(n_r))
+            do j=1,3
+                if (present(ind)) then !if ind is present and j/=ind skip to the next cycle
+                    if (ind /= j) cycle
+                endif
+                do i = 1,n_r
+                    r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3)
+                    exps_vec(i) = conjg(exp(ii*dot_product(r,k)) * ii * r(j) / self%r_deg(i))
+                    exps_vec2(i) = conjg(exp(ii*dot_product(r,k)) / self%r_deg(i))
+                end do
+                do m=1,n_wann
+                    do n=m, n_wann
+                        rh = ( self%pos(:,m)-self%pos(:,n) )
+                        vk(n,m,j) = dotc(exps_vec,self%Hr(:,n,m))  + &
+                            dotc(exps_vec2,self%Hr(:,n,m)) * ii * rh(j)
+                    end do
+                end do
+
+                !use the fact the vk must be Hermitian to find the lower part
+                do m=2,n_wann
+                    do n=1,m-1
+                        vk(n,m,j) = conjg(vk(m,n,j)) 
+                    end do
+                end do
+            end do
+
+        end if
+
+        vk = vk / hbar
+
+    end if
+
+
+end subroutine
+
+subroutine create_vr(self)
+    !--------------------------------------------------------------------------
+    !Creates the velocity operator in the wannier basis by calculating commuta-
+    !tor of position operato and the Hamiltonian
+    !
+    !The position operator matrix elements are:
+    !   x_rnm = <n0|x|mr>
+    !Hamiltonian matrix elements are:
+    !   H_rnm = <n0|H|mr>
+    !velocity is given by v = i/hbar * [H,x]
+    !The commutator can be expressed as:
+    !   [H,x]_rnm = H_rnm*r + \sum_r'j H_r'nj*x_(r-r')jm - x_r'nj*H_(r-r')jm
+    !
+    !Needs the x_matrix as an input, in file xmat_wann.dat
+    !
+    !Different behavior based on self%f_type value
+    !Returns:
+    !   self%vr(n_r,n_wann,n_wann,3): the velocity matrix in the wannier basis
+    !       i.e., vr(r,n,m,j) = <n0|v(j)|mr>
+    !--------------------------------------------------------------------------
+    class(wann_model) :: self
+
+    integer :: n_wann
+    complex(dp), allocatable :: x_mat(:,:,:,:)
+    complex(dp) :: val
+    integer :: u 
+    integer :: i,r,n,m,j,r2,r3,r0
+    integer :: nr1
+    real(dp) :: latt_vecs(3,3)
+    real(dp) :: rr(3)
+    integer :: mode
+    integer :: tr(3)
+    logical :: take1,take2,debug
+
+    write(*,*) 'Starting to create v_r'
+
+    n_wann = self%n_orb
+
+    allocate(x_mat(self%n_r,n_wann,n_wann,3))
+    allocate(self%vr(self%n_r,n_wann,n_wann,3))
+    self%vr = 0._dp
+
+    open(newunit=u, file='xmat_wann.dat', status='old')
+
+    do j=1,n_wann*n_wann*self%n_r*3
+        read(u,*) i,r,n,m,val
+        x_mat(r,n,m,i) = val
+    end do
+
+    write(*,*) 'x_mat read'
+
+    self%vr = 0
+    nr1 = int((self%n_r**(1/dble(3)) - 1) / 2)
+
+    mode = 2 
+
+    debug = .false.
+
+    if (self%f_type >= -2) then
+
+        do j=1,3
+            do r=1,self%n_r
+                do r2=1,self%n_r
+
+                    if (self%f_type == -1) then
+                        take1 = .true.
+                        take2 = .true.
+                    else if (self%f_type == -2) then
+                        tr = self%rpts(:,r)-self%rpts(:,r2)
+                        if (abs(tr(1)) <= 2 .and. abs(tr(2)) <= 2 .and. abs(tr(3)) <= 2) then
+                            take1 = .true.
+                        else
+                            take1 = .false.
+                        end if
+                        if (abs(self%rpts(1,r2)) <= 2 .and. abs(self%rpts(2,r2)) <= 2 &
+                            .and. abs(self%rpts(3,r2)) <= 2) then
+                            take2 = .true.
+                        else
+                            take2 = .false.
+                        endif
+                    else
+                        stop 'wrong f_type'
+                    end if
+
+                    if (take1 .or. take2) then
+                        call self%find_r(r,r2,r3)
+                        !we calculate the commutator only if we found r3=r-r2, which is not always the case
+                        if (r3 /= 0) then
+                            if (take1) then
+                                call gemm(self%Hr(r2,:,:),x_mat(r3,:,:,j),self%vr(r,:,:,j),alpha=dcmplx(1),beta=dcmplx(1))
+                            end if
+                            if (take2) then
+                                call gemm(x_mat(r2,:,:,j),self%Hr(r3,:,:),self%vr(r,:,:,j),alpha=dcmplx(-1),beta=dcmplx(1))
+                            end if
+                        end if
+                        if (debug) then
+                            write(*,*) 'r',self%rpts(:,r)
+                            write(*,*) 'r2',self%rpts(:,r2)
+                            if (r3 /= 0) then
+                                write(*,*) 'r3',self%rpts(:,r3)
+                            else
+                                
+                                if (abs(tr(1)) < 3 .and. abs(tr(2)) < 3 .and. abs(tr(3)) < 3) then
+                                    write(*,*) 'r3 not found, small', tr
+                                else
+                                    write(*,*) 'r3 not found', tr
+                                endif
+                            end if
+                        endif
+                    end if
+                end do
+            end do
+        end do
+
+    else if (self%f_type == -4) then
+        r2 = 1
+        call self%find_r(r2,r2,r3)!this finds r3, which corresponds to [0,0,0], i.e. the first unit cell
+        do j=1,3
+            do r=1,self%n_r
+                call gemm(self%Hr(r,:,:),x_mat(r3,:,:,j),self%vr(r,:,:,j),alpha=dcmplx(1),beta=dcmplx(1))
+                call gemm(x_mat(r3,:,:,j),self%Hr(r,:,:),self%vr(r,:,:,j),alpha=dcmplx(-1),beta=dcmplx(1))
+            end do
+        end do
+    end if
+
+
+    write(*,*) 'the commutator is done'
+
+    call read_structure(latt_vecs)
+
+    if (self%f_type == -3) then
+        do r=1,self%n_r
+            if (self%rpts(1,r) == 0 .and. self%rpts(2,r) == 0 .and. self%rpts(3,r) == 0) then
+                r0 = r
+            end if
+        end do
+    end if
+
+    !add the diagonal part
+    do j=1,3
+        do m=1,n_wann
+            do n=1,n_wann
+                do r=1,self%n_r
+                    rr = self%rpts(1,r) * latt_vecs(:,1) + self%rpts(2,r) * latt_vecs(:,2) + self%rpts(3,r) * latt_vecs(:,3)
+                    !for f_type == 3 we only add the diagonal elements of the position matrix, so we don't have to calculate the
+                    !commutator, but rather we do it here
+                    if (self%f_type /= -3) then
+                        self%vr(r,n,m,j) = self%vr(r,n,m,j) + self%Hr(r,n,m) * rr(j)
+                    else
+                        self%vr(r,n,m,j) = self%vr(r,n,m,j) + self%Hr(r,n,m) * (rr(j) + x_mat(r0,m,m,j) - x_mat(r0,n,n,j)) 
+                    endif
+                end do
             end do
         end do
     end do
 
-    vk = vk / hbar
+    self%vr = ii/hbar * self%vr
+
+    write(*,*) 'v_r created'
 
 end subroutine
 
+subroutine find_r(self,r,r2,r3)
+    class(wann_model) :: self
+    integer, intent(in) :: r
+    integer, intent(in) :: r2
+    integer, intent(out) :: r3
+
+    integer :: rp(3)
+    integer :: i
+
+    rp = self%rpts(:,r)-self%rpts(:,r2)
+
+    r3 = 0
+    do i=1,self%n_r
+        if (self%rpts(1,i) == rp(1) .and. &
+            self%rpts(2,i) == rp(2) .and. &
+            self%rpts(3,i) == rp(3)) then
+            r3 = i
+        end if
+    end do
+
+end subroutine
+            
+            
 subroutine create_smat(self,smat,atom,projs)
     !--------------------------------------------------------------------------
     !Defines the matrix of the spin-operator

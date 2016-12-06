@@ -20,7 +20,7 @@ from sympy import sympify as spf
 from sympy import I,N
 from sympy.physics.matrices import msigma
 from sympy.physics.quantum import TensorProduct
-from sympy.functions import re,im,exp,Abs
+from sympy.functions import re,im,exp,Abs,cos,sin
 
 class Model:
     """
@@ -87,6 +87,8 @@ class Model:
             self.nn_scaling = config['tb']['nn_scaling']
 
         self.debug = True
+
+        self.Hr = self.create_Hr()
 
     def t_scale(self,dist,dist_nn):
         """
@@ -337,28 +339,45 @@ class Model:
     
     def create_Hk(self,k):
 
-        Hr = self.create_Hr()
+        Hr = self.Hr
         Hk = sp.zeros(self.n_atoms*2)
 
         for key in Hr:
 
-            R = sp.zeros(1,3)
-            for i in range(3):
+            R = sp.zeros(1,self.dim)
+            for i in range(self.dim):
                 R += self.B[i,:]*key[0][i] 
 
-            pa = sp.zeros(1,3)
-            pb = sp.zeros(1,3)
-            for i in range(3):
+            pa = sp.zeros(1,self.dim)
+            pb = sp.zeros(1,self.dim)
+            for i in range(self.dim):
                 at_a = (key[2]-1) % self.n_atoms
                 at_b = (key[1]-1) % self.n_atoms
                 pa += self.B[i,:]*self.atoms[at_a,i] 
                 pb += self.B[i,:]*self.atoms[at_b,i] 
 
             rho = R + pa - pb
-            f = k.dot(R)
-            Hk[key[1]-1,key[2]-1] += exp(I*k.dot(rho))*Hr[key]
+            rho2 = sp.zeros(1,3)
+            for i in range(self.dim):
+                rho2[i] = rho[i]
+            Hk[key[1]-1,key[2]-1] += exp(I*k.dot(rho2))*Hr[key]
 
         return Hk
+
+    def spin_rot(self,atom,n,phi):
+
+        n = n / n.norm()
+
+        #creates the projected pauli matrices
+        proj = sp.zeros(self.n_atoms)
+        proj[atom,atom] = 1
+        sigma_n = sp.zeros(self.n_atoms*2,self.n_atoms*2)
+        for i in range(3):
+            sigma_n += n[i]*TensorProduct(msigma(i+1),proj)
+
+        s_rot = cos(phi/2)*TensorProduct(sp.eye(2),proj)+ I*sigma_n*sin(phi/2)
+
+        return s_rot
 
 model = Model('model.in')
 

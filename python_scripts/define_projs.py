@@ -6,7 +6,14 @@ Takes as an input the wannier90.wout file
 Produces some debug output and wann_projs file, which is then read by the fortran code
 """
 
+import argparse
 import numpy as np
+
+parser = argparse.ArgumentParser()
+parser.add_argument('--print-pos',action='store_true')
+args = parser.parse_args()
+
+print_pos = args.print_pos
 
 with open('wannier90.wout') as f:
     wout = f.readlines()
@@ -39,6 +46,7 @@ while True:
     pos.append(wout[i].split()[6:9])
     i += 1
 
+
 nwan = i - final_start-1
 
 for p in pos:
@@ -46,6 +54,14 @@ for p in pos:
     p[1] = p[1].replace(',','')
     for i in range(3):
         p[i] = float(p[i])
+
+if print_pos:
+    with open('input_wann','w') as f:
+        f.write('1\n')
+        for p in pos:
+            for a in p:
+                f.write(str(a)+'  ')
+            f.write('\n')
 
 pos = np.array(pos)
 
@@ -62,6 +78,11 @@ def find_closest(pos,atoms):
 
 #for a number of atom, it finds the distance to nearest neighbour
 def find_nn(iat,atoms):
+    #looking for nearest neighbours is only implemented in the first unit cell,
+    #so it doesn't work when there is only one atom
+    #this is only for informatin purposes so it doesnt really matter
+    if len(atoms) == 1:
+        return (0,-1)
     for i in range(natoms):
         dist = np.linalg.norm(atoms[iat]-atoms[i])
         if i == iat:

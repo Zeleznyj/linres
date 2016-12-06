@@ -47,7 +47,6 @@ subroutine read_input(inp)
     integer :: u
     integer :: nEf
     real(dp) :: de,Ef
-    integer :: iostatus
 
     open(newunit=u, file=input_file, status='old')
 

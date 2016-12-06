@@ -3,6 +3,7 @@ integer, parameter,private :: dp=kind(0.d0)
 
 type, abstract :: gen_model
     integer :: n_orb
+    integer :: f_type
     contains
         procedure(init_Int), deferred :: init
         procedure(create_smat_Int), deferred :: create_smat

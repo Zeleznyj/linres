@@ -29,8 +29,8 @@ type(input_type) :: inp
 type(projs_type) :: projs
 integer, allocatable :: atoms(:)
 class(gen_model), allocatable :: model
-character(len=100), parameter :: version = '0.2.0'
 
+character(len=100), parameter :: version = '0.2.1'
 character(len=100), parameter :: output_file = 'linres_out'
 times = 0_dp
 
@@ -40,7 +40,6 @@ if (rank == 0) then
     t1 = mpi_wtime()
 endif
 call mpi_comm_size(mpi_comm_world,ntasks,ierr)
-
 
 call read_structure(latt_vecs)
 
@@ -212,7 +211,12 @@ if ( rank == 0 ) then
     write(u,*) 'Even formulas:', inp%for_even(:)
     write(u,*) 'odd formulas:', inp%for_odd(:)
     write(u,*) 'Epsilon:', inp%eps
-    write(u,*) 'Projections:', inp%atoms(:)
+    if (inp%n_projs > 0) then
+        write(u,*) 'Projections:', inp%atoms(:)
+    end if
+    if (inp%model == 'wann') then
+        write(u,*) 'f_type:', model%f_type
+    end if
 endif
 
 !This just dumps the Xtot array without any formatting (though it is a formatted file in the fortran

@@ -26,9 +26,12 @@ def read_result(dire='.',fil='linres_out'):
         if 'Version' in line:
             version = line.split(':')[1].strip()
 
+    vs = version.split('.')
+    for i,v in enumerate(vs):
+        vs[i] = int(v)
     if version == '0.1.0':
         return result_0_1_0(dire,fil)
-    elif version == '0.2.0':
+    elif vs[0] == 0 and vs[1] == 2:
         return result(dire,fil)
     else:
         print 'unknown version'
@@ -72,7 +75,26 @@ class result:
             self.pars.append(pars)
 
     def get_tensor(self,pars):
-        return self.dat[pars]
+        if pars in self.dat:
+            return self.dat[pars]
+        else:
+            if pars[0] in self.gams:
+                found_g = True
+            else:
+                found_g = False
+            if pars[1] in self.Efs:
+                found_Ef = True
+            else:
+                found_Ef = False
+            if pars[2] in self.fors:
+                found_for = True
+            else:
+                found_Ef = False
+        if found_g and found_Ef and found_for:
+            return self.dat[(self.gams.index(pars[0]),self.Efs.index(pars[1]),pars[2])]
+        else:
+            print 'wrong parameters'
+            raise KeyError
 
     def read_output(self):
 

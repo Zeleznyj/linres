@@ -4,21 +4,27 @@ link =  ${MKLROOT}/lib/intel64/libmkl_blas95_lp64.a ${MKLROOT}/lib/intel64/libmk
 compile =  -I${MKLROOT}/include/intel64/lp64 -I${MKLROOT}/include
 objects = constants.o input.o generic_model.o wann_model.o tb_model.o eval_k.o k_integrate.o
 
+DEBUG ?= 1
+ifeq ($(DEBUG),1)
+    opt = -warn all -check all -traceback
+else
+    opt = -O3
+endif
+
+f90comp = mpif90
+
 linres.x: $(objects) linres.o
-	mpif90 -o linres.x $(objects) linres.o -warn all -check all -traceback $(link)
+	$(f90comp) -o linres.x $(objects) linres.o $(opt) $(link)
 
 bands.x: $(objects) bands.o
-	mpif90 -o bands.x $(objects) bands.o -warn all -check all -traceback $(link)
+	$(f90comp) -o bands.x $(objects) bands.o $(opt) $(link)
 
 mag_moms.x: $(objects) mag_moms.o
-	mpif90 -o mag_moms.x $(objects) mag_moms.o -warn all -check all -traceback $(link)
+	$(f90comp) -o mag_moms.x $(objects) mag_moms.o $(opt) $(link)
 
 %.o: %.f90
-	mpif90 -c $< $(compile)
+	$(f90comp) -c $< $(compile) $(opt)
 
 .PHONY: clean
 clean:
 	rm *.o *.mod
-
-
-
