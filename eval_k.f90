@@ -110,6 +110,7 @@ subroutine linres_k(k,model,inp,X,projs,times)
     real(dp), allocatable :: w(:)
     complex(dp), allocatable :: vk_ele(:,:,:)
     complex(dp), allocatable :: op1_ele(:,:,:)
+    complex(dp), allocatable :: sc2k(:,:,:,:)
     complex(dp), allocatable :: svmat(:,:)
     integer :: n_wann
     integer :: n_gam,nEf
@@ -293,6 +294,17 @@ subroutine linres_k(k,model,inp,X,projs,times)
                 call mat_ele(svmat,Hk,op1_ele(:,:,3*(i-1)+j))
             end do
         end do
+    else if (inp%linres == 'she2') then
+        if (inp%model == 'tb') then
+            call model%create_sc2k(k,sc2k)
+            do j=1,3
+                do i=1,3
+                    call mat_ele(sc2k(:,:,i,j),Hk,op1_ele(:,:,3*(i-1)+j))
+                end do
+            end do
+        else
+            stop 'she2 not supported for wann'
+        end if
     else
         write(*,*) inp%linres, 'is a wrong switch'
         stop 'wrong switch'
@@ -546,7 +558,7 @@ function odd_eval(gam,Ef,w,mat1,mat2,formula) result(x)
             do m=1,n_wann
                 if ( n /= m) then
                     if ((w(n) < Ef .and. w(m) > Ef)) then
-                        f =  (-( w(n) - w(m) ) ** 2.D0 - gam ** 2.D0 ) / ( ( ( w(n) - w(m) ) ** 2.D0 + gam ** 2.D0 ) ** 2.D0 )
+                        f =  (-( w(n) - w(m) ) ** 2.D0 + gam ** 2.D0 ) / ( ( ( w(n) - w(m) ) ** 2.D0 + gam ** 2.D0 ) ** 2.D0 )
                         do i=1,nmat1
                             do j=1,nmat2
                                 x(i,j) = x(i,j) + aimag(mat1(n,m,i)*mat2(m,n,j)) * f 

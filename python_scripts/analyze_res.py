@@ -16,6 +16,7 @@ Examples:
         res.get_result((0.001,2,100**3))
 """
 import numpy as np
+import itertools
 
 def read_result(dire='.',fil='linres_out'):
     dire + '/' + fil
@@ -290,3 +291,34 @@ class result_0_1_0:
                     X[ind1,ind2,lines[i][1]-1] = lines[i][4]
 
         return X
+
+def convert_tensor_3op(ten,T):
+    """
+    Converts a tensor, which describes a 3 operator linear response.
+    Args:
+        tensor: The tensor to be transformed.
+        T (matrix): Coordinate transformation matrix. If it is set, the symmetry operations will be transformed by this matrix.
+            Symmetry operations are given in basis A. T transforms from A to B, ie Tx_A = x_B.
+    Returns:
+        ten_T: The transformed tensor.
+    """
+
+
+    mat1 = T
+    mat2 = T.inv().T
+    ten_T = np.zeros((3,3,3))
+ 
+    for ind1 in itertools.product(range(3),range(3),range(3)):
+        for ind2 in itertools.product(range(3),range(3),range(3)):
+            factor = 1
+            for i in range(3):
+                if i == 0:
+                    factor *= mat1[ind1[i],ind2[i]]
+                elif i == 1:
+                    factor *= mat1[ind1[i],ind2[i]]
+                else:
+                    factor *= mat2[ind1[i],ind2[i]]
+            print ind1,ind2,factor
+            ten_T[ind1] += factor*ten[ind2]
+    
+    return ten_T

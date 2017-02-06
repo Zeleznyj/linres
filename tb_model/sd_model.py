@@ -13,7 +13,9 @@ tb_hr.dat file, but it can also be used as a library.
 """
 
 
+import sys
 from backports import configparser
+import argparse
 import itertools
 import sympy as sp
 from sympy import sympify as spf
@@ -21,6 +23,19 @@ from sympy import I,N
 from sympy.physics.matrices import msigma
 from sympy.physics.quantum import TensorProduct
 from sympy.functions import re,im,exp,Abs,cos,sin
+
+import numpy as np
+from scipy.constants import hbar
+
+
+parser = argparse.ArgumentParser()
+parser.add_argument('-sc2',default=-1000)
+args = parser.parse_args()
+
+sc2 = int(args.sc2)
+
+def sym2num(mat):
+    return np.array(mat).astype(np.complex_)
 
 class Model:
     """
@@ -60,6 +75,7 @@ class Model:
                 atoms[i,j] = spf(at[i+1].split()[j])
 
         self.n_atoms = atoms.shape[0]
+        self.n_orbs = self.n_atoms*2
         self.atoms = atoms
 
         t = spf(config['tb']['hopping'])
@@ -303,7 +319,7 @@ class Model:
         It writes a tb_hr.dat file.
         """
 
-        Hr = self.create_Hr()
+        Hr = self.Hr
 
         with open('tb_hr.dat','w') as f:
             f.write('\n')
@@ -336,7 +352,113 @@ class Model:
                 for j in range(3):
                     f.write(str(float(Bout[i,j]))+'  ')
                 f.write('\n')
-    
+
+    def create_Hr2(self):
+        Hr = self.Hr
+        Hr2 = {}
+        r = (1000,1000,1000)
+        for key in sorted(Hr):
+            if key[0] != r:
+                r = key[0]
+                Hr2[r] = np.zeros((self.n_orbs,self.n_orbs),dtype=np.complex_)
+
+        for key in sorted(Hr2):
+            for a in range(self.n_atoms*2):
+                for b in range(self.n_atoms*2):
+                    key2=(key,a+1,b+1)
+                    if key2 in Hr:
+                        Hr2[key][a,b] = complex(Hr[key2])
+            #print key
+            #sp.pprint(Hr2[key])
+
+        return Hr2
+
+    def create_sc2(self,f):
+        print 'Using sc2 switch', f
+        Hr2 = self.create_Hr2()
+        sc2 = {}
+        sigma_np = []
+        for i in range(3):
+            sigma_np.append(sym2num(TensorProduct(msigma(i+1),sp.eye(self.n_atoms))))
+        for i in range(3):#spin index
+            for j in range(3):#the position index
+                sc2[(i,j)] = {}
+                for r in sorted(Hr2):
+                    sc2_1 = np.dot(Hr2[r],sigma_np[i])
+                    sc2_2 = np.dot(sigma_np[i],Hr2[r])
+                    r_c = self.lat2cart(r)
+                    for a in range(self.n_atoms*2):
+                        for b in range(self.n_atoms*2):
+                            at_a = a % self.n_atoms
+                            at_b = b % self.n_atoms
+                            ra = self.lat2cart(self.atoms[at_a,:])
+                            rb = self.lat2cart(self.atoms[at_b,:])
+                            if f == 0:
+                                sc2_1[a,b] = sc2_1[a,b] * (rb[j]+r_c[j]-ra[j])
+                                sc2_2[a,b] = sc2_2[a,b] * (rb[j]+r_c[j]-ra[j])
+                            elif f == 1:
+                                sc2_1[a,b] = sc2_1[a,b] * (rb[j]+r_c[j])
+                                sc2_2[a,b] = sc2_2[a,b] * ra[j]
+                            elif f == 2:
+                                sc2_1[a,b] = sc2_1[a,b] * (rb[j]+r_c[j]-ra[j])
+                            elif f == 3:
+                                sc2_1[a,b] = sc2_1[a,b] * ra[j]
+                                sc2_2[a,b] = sc2_2[a,b] * ra[j]
+                            elif f == 4:
+                                sc2_1[a,b] = sc2_1[a,b] * (ra[j] + rb[j])
+                                sc2_2[a,b] = sc2_2[a,b] * (ra[j] + rb[j])
+                            else:
+                                sys.exit('wrong sc2')
+                    if f == 0:
+                        sc2[(i,j)][r] = 0.5 * (sc2_1+sc2_2)
+                    elif f == 1:
+                        sc2[(i,j)][r] = sc2_1 - sc2_2
+                    elif f == 2:
+                        sc2[(i,j)][r] = sc2_1
+                    elif f == 3:
+                        sc2[(i,j)][r] = sc2_1 - sc2_2
+                    elif f == 4:
+                        sc2[(i,j)][r] = sc2_1 - sc2_2
+
+        return sc2
+
+    def write_sc2(self,ff):
+        sc2 = self.create_sc2(ff)
+        nnz = {}
+        for i in range(3):
+            for j in range(3):
+                nnz[(i,j)] = 0
+                for r in sorted(sc2[(i,j)]):
+                    for a in range(self.n_orbs):
+                        for b in range(self.n_orbs):
+                            if np.absolute(sc2[(i,j)][r][a,b]) > 1e-10:
+                                nnz[(i,j)] += 1
+        #finds maximum nnz
+        nnz_max = max(nnz.iteritems(),key=(lambda key: key[1]))[1]
+        with open('tb_sc2.dat','w') as f:
+            f.write(str(ff)+'\n')
+            f.write(str(nnz_max)+'\n')
+            for i in range(3):
+                for j in range(3):
+                    f.write(str(i)+'  ' + str(j)+'\n')
+                    f.write(str(nnz[(i,j)])+'\n')
+                    for r in sorted(sc2[(i,j)]):
+                        for a in range(self.n_orbs):
+                            for b in range(self.n_orbs):
+                                if np.absolute(sc2[(i,j)][r][a,b]) > 1e-10:
+                                    at_a = a % self.n_atoms
+                                    at_b = b % self.n_atoms
+                                    R = sp.zeros(1,3)
+                                    for k in range(self.dim):
+                                        R[k] += r[k] - self.atoms[at_a,k]  + self.atoms[at_b,k]
+                                        f.write(str(float(R[k]))+'  ')
+                                    for k in range(self.dim,3):
+                                        f.write('0  ')
+                                    f.write(str(a+1) + '  ' + str(b+1) + '  ')
+                                    f.write(str(sc2[(i,j)][r][a,b].real)+ '  ')
+                                    f.write(str(sc2[(i,j)][r][a,b].imag))
+                                    f.write('\n')
+
     def create_Hk(self,k):
 
         Hr = self.Hr
@@ -379,6 +501,22 @@ class Model:
 
         return s_rot
 
+    def lat2cart(self,vec):
+        """converts a vector in lattice coordinates to the cartesian coordinates
+        """
+        vec_c = sp.zeros(1,self.dim)
+        
+        for i in range(self.dim):
+            vec_c += self.B[i,:]*vec[i]
+
+        return vec_c
+
 model = Model('model.in')
 
+print 'Model Initialized'
 model.write_Hr()
+
+print 'Hamiltonain written'
+if sc2 > -1000:
+    print 'writting sc2'
+    model.write_sc2(sc2)

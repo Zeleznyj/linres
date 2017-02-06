@@ -30,7 +30,7 @@ type(projs_type) :: projs
 integer, allocatable :: atoms(:)
 class(gen_model), allocatable :: model
 
-character(len=100), parameter :: version = '0.2.1'
+character(len=100), parameter :: version = '0.2.2'
 character(len=100), parameter :: output_file = 'linres_out'
 times = 0_dp
 
@@ -102,7 +102,7 @@ if (inp%linres == 'cisp') then
 elseif (inp%linres == 'cond') then
     !convert to units 1/Omega/cm
     X = X  * (-eele) / (2*pi)**3 * 1e-8_dp / eV / 1e-16_dp
-elseif (inp%linres == 'she') then
+elseif (inp%linres == 'she' .or. inp%linres == 'she2') then
     !to get proper units we have to divide by 2 to get correct spin and convert A to cm
     !We also have to divide by 2pi^3 because thats missing in the k integral
     !then we have result in hbar/e/Omega/cm
@@ -139,7 +139,7 @@ if (rank == 0) then
         write(u,*) 'CISP in units of hbar*V/m'
     elseif (inp%linres == 'cond') then
         write(u,*) 'Conductivity in units of 1/(Ohm*cm)'
-    elseif (inp%linres == 'she') then
+    elseif (inp%linres == 'she' .or. inp%linres == 'she2') then
         write(u,*) 'SHE in units of hbar/e/Omega/cm'
     endif
 
@@ -166,7 +166,7 @@ if (rank == 0) then
                         do i =1,3
                             write(u,*) (Xtot((n-1)*3+i,j,l,q,m),j=1,3)
                         end do
-                    else if (inp%linres == 'she') then
+                    else if (inp%linres == 'she' .or. inp%linres == 'she2') then
                         do i=1,3
                             write(u,*) 'spin_component', i
                             do j=1,3
@@ -183,7 +183,7 @@ if (rank == 0) then
                         do i =1,3
                             write(u,*) (Xtot((n-1)*3+i,j,l,q,m+inp%n_even),j=1,3)
                         end do
-                    else if (inp%linres == 'she') then
+                    else if (inp%linres == 'she' .or. inp%linres == 'she2') then
                         do i=1,3
                             write(u,*) 'spin_component', i
                             do j=1,3
@@ -204,6 +204,9 @@ if ( rank == 0 ) then
     write(u,*) '*****************************'
     write(u,*) 'Input parameters'
     write(u,*) 'Calculation:', inp%linres
+    if (inp%linres == 'she2') then
+        write(u,*) 'sc2 type:', model%sc2_type
+    end if
     write(u,*) 'Model:', inp%model
     write(u,*) 'nk:', inp%nk(:)
     write(u,*) 'gamma:', inp%gam(:)

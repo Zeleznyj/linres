@@ -81,7 +81,7 @@ subroutine read_input(inp)
     read(u,*) inp%eps
     read(u,*) inp%n_projs
 
-    if ( inp%n_projs > 0 .and. ( inp%linres == 'cond' .or. inp%linres == 'she') ) then
+    if ( inp%n_projs > 0 .and. ( inp%linres == 'cond' .or. inp%linres == 'she' .or. inp%linres == 'she2') ) then
         write(*,*) 'Projections only allowed for cisp.'
         write(*,*) 'setting n_projs = 0'
         inp%n_projs = 0
@@ -109,7 +109,7 @@ subroutine read_input(inp)
         inp%n_op1 = max(1,inp%n_projs)*3
     else if (inp%linres == 'cond') then
         inp%n_op1 = 3
-    else if (inp%linres == 'she') then
+    else if (inp%linres == 'she' .or. inp%linres == 'she2') then
         inp%n_op1 = 9
     else
         write(*,*) inp%linres, 'is a wrong switch'

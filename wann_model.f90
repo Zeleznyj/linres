@@ -34,6 +34,7 @@ type, extends (gen_model) :: wann_model
         procedure :: create_smat
         procedure :: create_Hk
         procedure :: create_vk
+        procedure :: create_sc2k
         procedure, private :: read_pos
         procedure, private :: create_vr
         procedure, private :: find_r
@@ -690,6 +691,14 @@ subroutine create_smat(self,smat,atom,projs)
         end do
     endif
 
+end subroutine
+
+subroutine create_sc2k(self,k,sc2k)
+    class(wann_model) :: self
+    real(dp), intent(in) :: k(3)
+    complex(dp), allocatable, intent(out) :: sc2k(:,:,:,:)
+
+    stop 'sc2 is not implemented for wann_model'
 end subroutine
 
 end module

@@ -11,18 +11,28 @@ use constants
 use input
 use blas95
 
+type sc2_t
+    integer :: nnzs(3,3)
+    real(dp), allocatable :: rhos(:,:,:,:)
+    integer, allocatable :: orbs(:,:,:,:)
+    complex(dp), allocatable  :: vals(:,:,:)
+end type
+
 type, extends (gen_model) :: tb_model
 
     integer :: n_Hrs
     real(dp), allocatable :: rhos(:,:)
     integer, allocatable :: orbs(:,:)
     complex(dp), allocatable :: Hr(:)
+    type(sc2_t) :: sc2
 
     contains
         procedure :: init
         procedure :: create_smat
         procedure :: create_Hk
         procedure :: create_vk
+        procedure :: read_sc2
+        procedure :: create_sc2k
 end type
 
 contains
@@ -50,6 +60,7 @@ subroutine init(self)
     real(dp) :: r(3)
     integer :: orb1,orb2
     real(dp) :: val(2)
+    logical :: ex
 
     open(newunit=u, file='tb_hr.dat', status='old')
 
@@ -72,6 +83,11 @@ subroutine init(self)
         self%orbs(2,i) = orb2
         self%Hr(i) = cmplx(val(1),val(2))
     end do
+
+    inquire(file='tb_sc2.dat',exist=ex)
+    if (ex) then
+        call self%read_sc2()
+    end if
 
     close(u)
 
@@ -171,6 +187,68 @@ subroutine create_vk(self,k,vk,ind)
     end do
 
     vk = vk / hbar
+
+end subroutine
+
+subroutine read_sc2(self)
+    class(tb_model) :: self
+    
+    integer :: u
+    integer :: i,j,t1,t2,nnz,l
+    real(dp) :: val(2)
+
+    open(newunit=u, file='tb_sc2.dat', status='old')
+
+    read(u,*) self%sc2_type
+    read(u,*) nnz
+    allocate(self%sc2%rhos(3,nnz,3,3))
+    allocate(self%sc2%orbs(2,nnz,3,3))
+    allocate(self%sc2%vals(nnz,3,3))
+    do i=1,3
+        do j=1,3
+            read(u,*) t1,t2
+            if ( t1+1 /= i .or. t2 + 1 /= j) then
+                stop 'wrong format of the sc2 file' 
+            end if
+            read(u,*) self%sc2%nnzs(i,j)
+            do l=1,self%sc2%nnzs(i,j)
+                read(u,*) self%sc2%rhos(:,l,i,j), self%sc2%orbs(:,l,i,j), val(:)
+                self%sc2%vals(l,i,j) = cmplx(val(1),val(2))
+            end do
+        end do
+    end do
+
+end subroutine
+
+subroutine create_sc2k(self,k,sc2k)
+    class(tb_model) :: self
+    real(dp), intent(in) :: k(3)
+    complex(dp), allocatable, intent(out) :: sc2k(:,:,:,:)
+
+    integer i,j,l,n,m
+    real(dp) :: latt_vecs(3,3)
+    real(dp) :: r(3)
+
+    call read_structure(latt_vecs)
+
+    allocate(sc2k(self%n_orb,self%n_orb,3,3))
+
+    sc2k = 0_dp
+
+    do i=1,3
+        do j=1,3
+            do l=1,self%sc2%nnzs(i,j)
+                r = self%sc2%rhos(1,l,i,j) * latt_vecs(:,1) + &
+                    self%sc2%rhos(2,l,i,j) * latt_vecs(:,2) + &
+                    self%sc2%rhos(3,l,i,j) * latt_vecs(:,3)
+                n = self%sc2%orbs(1,l,i,j)
+                m = self%sc2%orbs(2,l,i,j)
+                sc2k(n,m,i,j) = sc2k(n,m,i,j) + exp(ii*dot_product(r,k)) * self%sc2%vals(l,i,j)
+            end do
+        end do
+    end do
+
+    sc2k = sc2k * ii / hbar
 
 end subroutine
 
