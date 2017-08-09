@@ -1,23 +1,32 @@
-## Build by ##
+Code for calculating linear response properties based on tight-binding Hamiltonians. It is mainly used with tight-binding Hamiltonians obtained from wannier90, but any tight-binding can be used. A python program for generating sd models that is also interfaced to the linear response code is also included.
+
+## Build ##
+
+Fortran compiler is needed (tested with ifort only) and lapack and blas libraries. If you used intel compilers you can build simply by:
 
 ```
 #!bash
 
 make
 ```
+otherwise the makefile will have to be modified.
 
-## Input file format: ##
+## Format of the input files##
+
+Several input files are used by the program. 
+
+The main input file:
 
 ```
 #!bash
 
 filename: input
 
-quantity to calculate # can be 'cond', 'cisp' or 'she'
-model type # can be 'wann' or 'tb'
+quantity_to_calculate # can be 'cond', 'cisp' or 'she'
+model_type # can be 'wann' or 'tb'
 nk_x nk_y nk_z # number of kpoints along x,y,z directions
 ngamma gamma_s gamma_f #number of gamma values, initial gamma and final gamma; if ngamma <0 then the following line contains the list of gamma values
-E_f # the fermi level
+nE_F E_Fc E_Fd #  Number of Fermi levels, the central fermi level, 
 n_even #number of even formulas to evaluate
 formula_1 ... # a list of the even formulas, 1 means Boltzman, 2 means the constant Gamma formula
 n_odd #number of odd formulas to evaluate
