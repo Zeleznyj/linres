@@ -7,6 +7,9 @@ The main subroutine is read_result, which reads the results and stores it as
 a class result.
 
 Examples:
+
+    res = read_result()
+
     To get a tensor with gamma=0.001, formula number 2, projection 1 and nk=100**3 do:
 
         res.get_result((0.001,2,1,100**3))

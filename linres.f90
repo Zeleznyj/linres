@@ -30,7 +30,7 @@ type(projs_type) :: projs
 integer, allocatable :: atoms(:)
 class(gen_model), allocatable :: model
 
-character(len=100), parameter :: version = '0.2.2'
+character(len=100), parameter :: version = '0.3.0'
 character(len=100), parameter :: output_file = 'linres_out'
 times = 0_dp
 
