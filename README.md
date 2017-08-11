@@ -7,7 +7,7 @@ Build
 -----
 
 Fortran compiler is needed (tested with ifort only) and lapack and blas libraries. If you used intel compilers you can build simply by:
-
+ 
 ::
 
     make
