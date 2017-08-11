@@ -92,6 +92,7 @@ subroutine read_input(inp)
         read(u,*) inp%atoms
     end if
     
+    !we want the number of fermi levels to be odd so that the real Fermi level is in the set
     if ( mod(nEf,2) == 0 ) then
         nEf = nEf + 1
     end if
@@ -99,7 +100,6 @@ subroutine read_input(inp)
     if (nEf == 1) then
         inp%Ef(1) = Ef
     else
-        !we want the number of fermi levels to be odd so that the real Fermi level is in the set
         do i=1,nEf
             inp%Ef(i) = Ef-dE + (i-1)/dble(nEf-1) * ( 2*dE )
         end do
@@ -182,7 +182,6 @@ subroutine read_structure(latt_vecs)
     open(newunit=u, file=struct_file, status='old')
 
     !skips the first line
-    read(u,*)
     read(u,*) latt_const
     !reads the lattice vectors
     read(u,*) latt_vecs(:,1)

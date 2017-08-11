@@ -4,7 +4,7 @@ link =  ${MKLROOT}/lib/intel64/libmkl_blas95_lp64.a ${MKLROOT}/lib/intel64/libmk
 compile =  -I${MKLROOT}/include/intel64/lp64 -I${MKLROOT}/include
 objects = constants.o input.o generic_model.o wann_model.o tb_model.o eval_k.o k_integrate.o
 
-DEBUG ?= 1
+DEBUG ?= 0
 ifeq ($(DEBUG),1)
     opt = -warn all -check all -traceback
 else

@@ -11,15 +11,17 @@ import numpy as np
 
 parser = argparse.ArgumentParser()
 parser.add_argument('--print-pos',action='store_true')
+parser.add_argument('wann_prefix',type=str)
 args = parser.parse_args()
 
 print_pos = args.print_pos
+wann_prefix = args.wann_prefix
 
-with open('wannier90.wout') as f:
+with open(wann_prefix+'.wout') as f:
     wout = f.readlines()
 
 for i in range(len(wout)):
-    if 'Cartesian Coordinate (Ang)' in wout[i]:
+    if 'Cartesian Coordinate' in wout[i]:
         struct_start = i
 
 #This read the atomic positions
@@ -56,8 +58,7 @@ for p in pos:
         p[i] = float(p[i])
 
 if print_pos:
-    with open('input_wann','w') as f:
-        f.write('1\n')
+    with open('wann_pos','w') as f:
         for p in pos:
             for a in p:
                 f.write(str(a)+'  ')

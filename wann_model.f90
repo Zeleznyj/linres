@@ -25,6 +25,7 @@ type, extends (gen_model) :: wann_model
     complex(dp), allocatable :: Hr(:,:,:)
 
     logical :: use_x
+    character(len=100) :: wann_prefix
 
     real(dp), allocatable :: pos(:,:)
     complex(dp), allocatable :: vr(:,:,:,:)
@@ -120,13 +121,13 @@ subroutine init(self)
     integer :: ux
     integer :: rank,ierr
     logical :: ex
-
-    open(newunit=u, file=Hr_file, status='old')
+    character(len=105) :: Hr_file
 
     inquire(file='input_wann',exist=ex)
     if (ex) then
         open(newunit=k, file='input_wann', status='old')
 
+        read(k,*) self%wann_prefix
         read(k,*) ux
         if (ux < 0) then
             self%use_x = .true.
@@ -140,6 +141,9 @@ subroutine init(self)
         write(*,*) 'setting f_type to 0'
         write(*,*) 'this is in many cases accurate, but can cause problems'
     end if
+
+    Hr_file = trim(self%wann_prefix) // '_hr.dat'
+    open(newunit=u, file=Hr_file, status='old')
 
     read(u,*) 
     read(u,*) self%n_orb
