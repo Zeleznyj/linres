@@ -150,7 +150,7 @@ if print_projs:
 
     maxnorb = int(max(counts))
     #creates the output file
-    with open('wann_projs','w') as f:
+    with open('input_projs','w') as f:
         f.write(str(natoms)+'\n')
         for proj in projs:
             f.write(str(int(proj[0]))+'\n')

@@ -12,7 +12,7 @@ real(dp), parameter :: eV = 1.602176565e-19_dp !eV
 !some parameters
 character(len=100), parameter :: input_file = 'input'
 character(len=100), parameter :: struct_file = 'input_latt'
-character(len=100), parameter :: projs_file = 'wann_projs'
+character(len=100), parameter :: projs_file = 'input_projs'
 character(len=100), parameter :: bands_input_file = 'input_bands'
 
 
