@@ -228,4 +228,7 @@ Example:
          1.732 -1  0  
         -1.732 -1  0 
 
-
+License
+---------
+This code is distributed under the MPL 2.0 license.
+If the code is used in any research that leads to a publication, it would be appreciated if the code would be cited in the publication.
