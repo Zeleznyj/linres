@@ -712,10 +712,10 @@ subroutine create_smat(self,smat,atom,projs)
             end do
         
         else
-            stop 'projections not implemented for f_type == 1'
+            stop 'projections not implemented for s_type == 1'
         endif
     else
-        stop 'wrong f_type'
+        stop 'wrong s_type'
     endif
 
 
