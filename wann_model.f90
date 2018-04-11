@@ -30,6 +30,8 @@ type, extends (gen_model) :: wann_model
     real(dp), allocatable :: pos(:,:)
     complex(dp), allocatable :: vr(:,:,:,:)
 
+    integer :: s_type
+
     contains
         procedure :: init
         procedure :: create_smat
@@ -135,11 +137,13 @@ subroutine init(self)
             self%use_x = .false.
         end if
         self%f_type = ux
+        read(k,*) self%s_type
     else
         self%f_type = 0
         write(*,*) 'WARNING: input_wann file not present!'
         write(*,*) 'setting f_type to 0'
         write(*,*) 'this is in many cases accurate, but can cause problems'
+        self%wann_prefix = 'wannier90'
     end if
 
     Hr_file = trim(self%wann_prefix) // '_hr.dat'
@@ -652,48 +656,68 @@ subroutine create_smat(self,smat,atom,projs)
     allocate(smat(n_wann,n_wann,3))
     smat(:,:,:) = 0._dp
     
-    if ((.not. present(atom)) .or. (atom == 0)) then
-    
-        !sigma_x
-        do i =1,n_wann/2
-            smat(i,n_wann/2+i,1) = 1._dp
-            smat(n_wann/2+i,i,1) = 1._dp
-        end do
+    if (self%s_type == 0) then 
 
-        !sigma_y
-        do i =1,n_wann/2
-            smat(i,n_wann/2+i,2) = (0._dp,-1._dp)
-            smat(n_wann/2+i,i,2) = (0._dp,1._dp)
-        end do
+        if ((.not. present(atom)) .or. (atom == 0)) then
+        
+            do i =1,n_wann/2
+                !sigma_x
+                smat(i,n_wann/2+i,1) = 1._dp
+                smat(n_wann/2+i,i,1) = 1._dp
+                !sigma_y
+                smat(i,n_wann/2+i,2) = (0._dp,-1._dp)
+                smat(n_wann/2+i,i,2) = (0._dp,1._dp)
+                !sigma_z
+                smat(i,i,3) = 1._dp 
+                smat(n_wann/2+i,n_wann/2+i,3) = -1._dp 
+            end do
+        
+        else
+            !sigma_x
+            do i =1,projs%n_orbs(atom)/2
+                orb = projs%orbs(i,atom)
+                smat(orb,n_wann/2+orb,1) = 1._dp
+                smat(n_wann/2+orb,orb,1) = 1._dp
+            end do
 
-        !sigma_z
-        do i =1,n_wann/2
-            smat(i,i,3) = 1._dp 
-            smat(n_wann/2+i,n_wann/2+i,3) = -1._dp 
-        end do
-    
+            !sigma_y
+            do i =1,projs%n_orbs(atom)/2
+                orb = projs%orbs(i,atom)
+                smat(orb,n_wann/2+orb,2) = (0._dp,-1._dp)
+                smat(n_wann/2+orb,orb,2) = (0._dp,1._dp)
+            end do
+
+            !sigma_z
+            do i =1,projs%n_orbs(atom)/2
+                orb = projs%orbs(i,atom)
+                smat(orb,orb,3) = 1._dp 
+                smat(n_wann/2+orb,n_wann/2+orb,3) = -1._dp 
+            end do
+        endif
+
+    else if (self%s_type == 1) then
+        
+        if ((.not. present(atom)) .or. (atom == 0)) then
+        
+            do i =1,n_wann/2
+                !sigma_x
+                smat(2*i-1, 2*i, 1) = 1._dp
+                smat(2*i, 2*i-1, 1) = 1._dp
+                !sigma_y
+                smat(2*i-1, 2*i, 2) = (0._dp,-1._dp)
+                smat(2*i, 2*i-1, 2) = (0._dp,1._dp)
+                !sigma_z
+                smat(2*i-1,2*i-1,3) = 1._dp 
+                smat(2*i,2*i,3) = -1._dp 
+            end do
+        
+        else
+            stop 'projections not implemented for f_type == 1'
+        endif
     else
-        !sigma_x
-        do i =1,projs%n_orbs(atom)/2
-            orb = projs%orbs(i,atom)
-            smat(orb,n_wann/2+orb,1) = 1._dp
-            smat(n_wann/2+orb,orb,1) = 1._dp
-        end do
-
-        !sigma_y
-        do i =1,projs%n_orbs(atom)/2
-            orb = projs%orbs(i,atom)
-            smat(orb,n_wann/2+orb,2) = (0._dp,-1._dp)
-            smat(n_wann/2+orb,orb,2) = (0._dp,1._dp)
-        end do
-
-        !sigma_z
-        do i =1,projs%n_orbs(atom)/2
-            orb = projs%orbs(i,atom)
-            smat(orb,orb,3) = 1._dp 
-            smat(n_wann/2+orb,n_wann/2+orb,3) = -1._dp 
-        end do
+        stop 'wrong f_type'
     endif
+
 
 end subroutine
 
