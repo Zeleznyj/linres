@@ -252,7 +252,7 @@ subroutine create_sc2k(self,k,sc2k)
 
 end subroutine
 
-subroutine create_smat(self,smat,atom,projs)
+subroutine create_smat(self,k,smat,atom,projs)
     !--------------------------------------------------------------------------
     !Defines the matrix of the spin-operator
     !
@@ -273,6 +273,7 @@ subroutine create_smat(self,smat,atom,projs)
     !   smat: all three components of the Hamiltonian
     !--------------------------------------------------------------------------
     class(tb_model) :: self
+    real(dp), intent(in) :: k(3)
     complex(dp), allocatable, intent(out) :: smat(:,:,:)
     integer, optional, intent(in) :: atom
     type(projs_type), optional, intent(in) :: projs

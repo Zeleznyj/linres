@@ -234,7 +234,7 @@ subroutine linres_k(k,model,inp,X,projs,times)
             endif
             !timing3>>>>>>>>>>>>>>>>>>>>
 
-            call model%create_smat(smat,atoms(n),projs)
+            call model%create_smat(k,smat,atoms(n),projs)
 
             !timing3<<<<<<<<<<<<<<<<<<<<
             if (present(times)) then
@@ -277,7 +277,7 @@ subroutine linres_k(k,model,inp,X,projs,times)
         endif
         !timing3>>>>>>>>>>>>>>>>>>>>
 
-        call model%create_smat(smat)
+        call model%create_smat(k,smat)
 
         !timing3<<<<<<<<<<<<<<<<<<<<
         if (present(times)) then

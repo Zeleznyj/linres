@@ -20,11 +20,12 @@ abstract interface
         class(gen_model) :: self
     end subroutine
 
-    subroutine create_smat_Int(self,smat,atom,projs)
+    subroutine create_smat_Int(self,k,smat,atom,projs)
         use input, only: projs_type
         import gen_model
         import dp
         class(gen_model) :: self
+        real(dp), intent(in) :: k(3)
         complex(dp), allocatable, intent(out) :: smat(:,:,:)
         integer, optional, intent(in) :: atom
         type(projs_type), optional, intent(in) :: projs

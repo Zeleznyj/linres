@@ -30,7 +30,7 @@ type(projs_type) :: projs
 integer, allocatable :: atoms(:)
 class(gen_model), allocatable :: model
 
-character(len=100), parameter :: version = '0.3.0'
+character(len=100), parameter :: version = '0.3.5'
 character(len=100), parameter :: output_file = 'linres_out'
 times = 0_dp
 
@@ -129,8 +129,8 @@ if (rank == 0) then
     write(u,*) 'constructing the velocity operator took:', times(1,2)-times(1,1), 's'
     write(u,*) 'constructing Hk took:', times(7,2)-times(7,1), 's'
     write(u,*) 'diagonalizing the Hamiltonian took:', times(8,2)-times(8,1), 's'
-    write(u,*) 'constructing the spin-operator (for all projections) took:', times(2,2)-times(2,1), 's'
-    write(u,*) 'matrix elements of velocity took:', times(3,2)-times(3,1), 's'
+    write(u,*) 'constructing the spin-operator (for all projections) took:', times(3,2)-times(3,1), 's'
+    write(u,*) 'matrix elements of velocity took:', times(2,2)-times(2,1), 's'
     write(u,*) 'matrix elements of spin(for all projections) took:', times(4,2)-times(4,1), 's'
     write(u,*) 'evaluating all the linear response formulas for all gammas took:', times(5,2)-times(5,1), 's'
     write(u,*) 'linres_k total:', times(6,2)-times(6,1), 's'
