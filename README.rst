@@ -1,1 +1,1 @@
-See the `wiki <https://bitbucket.org/zeleznyj/wannier-linear-response/wiki/Home>` for description of the code.
+See the `wiki <https://bitbucket.org/zeleznyj/wannier-linear-response/wiki/Home>`_ for description of the code.
