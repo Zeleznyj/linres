@@ -19,8 +19,9 @@ real(dp) :: rec_vol
 class(gen_model), allocatable :: model
 
 integer :: nk,i,j,n,u
-real(dp), dimension (3) :: k,kf
-real(dp), allocatable :: klist(:,:)
+real(dp), dimension (3) :: k,kf,k1,k2
+real(dp), allocatable :: klist(:,:),dists(:)
+real(dp) :: dist,dist_tot
 
 call read_input(inp)
 call read_bands_input(bands_inp)
@@ -39,12 +40,21 @@ n_wann = model%n_orb
 nk = bands_inp%n_kpts * (bands_inp%n_sym_kpts - 1)
 
 allocate(klist(3,nk))
+allocate(dists(nk))
 
+dist_tot = 0_dp
 do i=1,bands_inp%n_sym_kpts-1
-    do j =1,bands_inp%n_kpts
+    k1 = bands_inp%sym_kpts(1,i) * rec_vecs(:,1) + bands_inp%sym_kpts(2,i) * rec_vecs(:,2) + &
+        bands_inp%sym_kpts(3,i) * rec_vecs(:,3)
+    k2 = bands_inp%sym_kpts(1,i+1) * rec_vecs(:,1) + bands_inp%sym_kpts(2,i+1) * rec_vecs(:,2) + &
+        bands_inp%sym_kpts(3,i+1) * rec_vecs(:,3)
+    dist = norm2(k2-k1)
+    do j = 1,bands_inp%n_kpts
         klist(:, (i-1)*bands_inp%n_kpts + j) = bands_inp%sym_kpts(:,i) + &
             (j-1)/dble(bands_inp%n_kpts) * (bands_inp%sym_kpts(:,i+1) - bands_inp%sym_kpts(:,i)) 
+        dists((i-1)*bands_inp%n_kpts + j) = dist_tot + dist * (j-1)/dble(bands_inp%n_kpts)
     end do
+    dist_tot = dist_tot + dist
 end do
 
 open(newunit=u, file='bands.dat', recl=300)
@@ -61,7 +71,7 @@ do i=1,nk
 
     call eigen(Hk,w)
     do n=1,n_wann
-        write(u,*) i, kf, w(n)
+        write(u,*) i, dists(i), k, w(n)
     end do
     write(u,*) ''
     write(u,*) ''
