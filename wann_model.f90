@@ -32,13 +32,18 @@ type, extends (gen_model) :: wann_model
     complex(dp), allocatable :: smat_r(:,:,:,:)
 
     integer :: s_type
+    real(dp) :: s_rot_angle, s_rot_axis(3)
+    type(projs_type) :: projs
+    logical :: projs_defined
+    logical, allocatable :: smat_is_calculated(:)
+    complex(dp), allocatable :: smat_calc(:,:,:,:)
 
     contains
         procedure :: init
         procedure :: create_smat
         procedure :: create_Hk
         procedure :: create_vk
-        procedure :: create_sc2k
+        procedure :: def_projs
         procedure, private :: read_pos
         procedure, private :: create_vr
         procedure, private :: find_r
@@ -128,11 +133,13 @@ subroutine init(self)
     integer :: r(3),r_curr(3)
     integer :: r_i
     integer :: orb1,orb2
-    real(dp) :: val(2)
+    real(dp) :: val(2),rot_angle_t
     integer :: ux
     integer :: rank,ierr
     logical :: ex
     character(len=105) :: Hr_file
+
+    self%projs_defined = .false.
 
     inquire(file='input_wann',exist=ex)
     if (ex) then
@@ -147,6 +154,8 @@ subroutine init(self)
         end if
         self%f_type = ux
         read(k,*) self%s_type
+        read(k,*) rot_angle_t, self%s_rot_axis
+        self%s_rot_angle = pi * rot_angle_t
     else
         self%f_type = 0
         write(*,*) 'WARNING: input_wann file not present!'
@@ -659,7 +668,7 @@ subroutine read_smat_r(self)
 
 end subroutine
             
-subroutine create_smat(self,k,smat,atom,projs)
+subroutine create_smat(self,k,smat,atom)
     !--------------------------------------------------------------------------
     !Defines the matrix of the spin-operator
     !
@@ -674,136 +683,238 @@ subroutine create_smat(self,k,smat,atom,projs)
     !   n_wann: magnitude of the Hamiltonian
     !   atom(optional): number of atom on which the spin-operator is projected
     !       if atom is not present, no projection is done
-    !   projs(optional): must be present if atom is present. defines how the 
-
-    !       done. This is outputed by read_projs
     !
     !Returns:
-    !   smat: all three components of the Hamiltonian
+    !   smat: all three components of the spin matrix
     !--------------------------------------------------------------------------
     class(wann_model) :: self
     real(dp),  intent(in) :: k(3)
     complex(dp), allocatable, intent(out) :: smat(:,:,:)
     integer, optional, intent(in) :: atom
-    type(projs_type), optional, intent(in) :: projs
 
-    integer :: i,j,ri,orb,n_wann,u,n,m
+    type(projs_type) :: projs
+    integer :: i,j,ri,orb,n_wann,u,n,m,atom_index,n_proj,n_orb,m_orb
     real(dp) :: latt_vecs(3,3) !lattice vectors
     real(dp) :: r(3),rh(3)
     complex(dp), allocatable :: exps_vec(:)
+    complex(dp), allocatable  :: smat_t(:,:,:),srot(:,:), I_mat(:,:)
 
     n_wann = self%n_orb
 
     allocate(smat(n_wann,n_wann,3))
     smat(:,:,:) = 0._dp
-    
-    if (self%s_type == 0) then 
 
-        if ((.not. present(atom)) .or. (atom == 0)) then
-        
-            do i =1,n_wann/2
-                !sigma_x
-                smat(i,n_wann/2+i,1) = 1._dp
-                smat(n_wann/2+i,i,1) = 1._dp
-                !sigma_y
-                smat(i,n_wann/2+i,2) = (0._dp,-1._dp)
-                smat(n_wann/2+i,i,2) = (0._dp,1._dp)
-                !sigma_z
-                smat(i,i,3) = 1._dp 
-                smat(n_wann/2+i,n_wann/2+i,3) = -1._dp 
-            end do
-        
-        else
-            !sigma_x
-            do i =1,projs%n_orbs(atom)/2
-                orb = projs%orbs(i,atom)
-                smat(orb,n_wann/2+orb,1) = 1._dp
-                smat(n_wann/2+orb,orb,1) = 1._dp
-            end do
-
-            !sigma_y
-            do i =1,projs%n_orbs(atom)/2
-                orb = projs%orbs(i,atom)
-                smat(orb,n_wann/2+orb,2) = (0._dp,-1._dp)
-                smat(n_wann/2+orb,orb,2) = (0._dp,1._dp)
-            end do
-
-            !sigma_z
-            do i =1,projs%n_orbs(atom)/2
-                orb = projs%orbs(i,atom)
-                smat(orb,orb,3) = 1._dp 
-                smat(n_wann/2+orb,n_wann/2+orb,3) = -1._dp 
-            end do
-        endif
-
-    else if (self%s_type == 1) then
-        
-        if ((.not. present(atom)) .or. (atom == 0)) then
-        
-            do i =1,n_wann/2
-                !sigma_x
-                smat(2*i-1, 2*i, 1) = 1._dp
-                smat(2*i, 2*i-1, 1) = 1._dp
-                !sigma_y
-                smat(2*i-1, 2*i, 2) = (0._dp,-1._dp)
-                smat(2*i, 2*i-1, 2) = (0._dp,1._dp)
-                !sigma_z
-                smat(2*i-1,2*i-1,3) = 1._dp 
-                smat(2*i,2*i,3) = -1._dp 
-            end do
-        
-        else
-            stop 'projections not implemented for s_type == 1'
-        endif
-    else if (self%s_type == -1) then
-
-        call read_structure(latt_vecs)
-
-        allocate(exps_vec(self%n_r))
-        !to speed up the calculation we first calculate exp(i*k*R) and then calculate the fourrier
-        !transform as a dot product
-        do i=1,self%n_r
-            !express R in cartesian coordinates in the units of Ang
-            r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3) 
-            !the conjugate is here becase dotc also contains a conjg and we dont want that
-            !has to be divided by r_deg, don't really know why
-            exps_vec(i) = conjg(exp(ii*dot_product(r,k)) / self%r_deg(i))
-        end do
-
-        do i = 1,3
-            !only the lower diagonal part is calculated
-            do m=1,n_wann
-                do n=m, n_wann
-
-                    if (self%f_type == 1) then
-                        smat(n,m,i) = exp(ii*dot_product(k,self%pos(:,m) - self%pos(:,n))) * dotc(exps_vec,self%smat_r(:,n,m,i))
-                    else 
-                        smat(n,m,i) =  dotc(exps_vec,self%smat_r(:,n,m,i))
-                    end if
-
-                end do
-            end do
-            do m=2,n_wann
-                do n=1,m-1
-                    smat(n,m,i) = conjg(smat(m,n,i))
-                end do
-            end do
-        end do
-
+    if ((.not. present(atom)) .or. (atom == 0)) then
+        atom_index = 0
     else
-        stop 'wrong s_type'
-    endif
+        atom_index = atom
+    end if
 
+    if (present(atom)) then
+        if (.not. self%projs_defined) then
+            stop 'projs must be defined to use projections'
+        end if
+        projs = self%projs
+    end if
+    
+    if (.not. allocated(self%smat_is_calculated)) then
+        allocate(self%smat_is_calculated(0:0))
+        self%smat_is_calculated(0) = .false.
+        allocate(self%smat_calc(self%n_orb,self%n_orb,3,0:0))
+        self%smat_calc(:,:,:,:) = 0_dp
+    end if
+
+    !checks if smat has already been calculated for this index so that it does not have to be calculated again
+    !used only if smat is k-independent
+    if ( self%smat_is_calculated(atom_index) ) then
+        smat = self%smat_calc(:,:,:,atom_index)
+    else
+
+        if (self%s_type == 0) then 
+
+            if ( atom_index == 0 ) then
+            
+                do i =1,n_wann/2
+                    !sigma_x
+                    smat(i,n_wann/2+i,1) = 1._dp
+                    smat(n_wann/2+i,i,1) = 1._dp
+                    !sigma_y
+                    smat(i,n_wann/2+i,2) = (0._dp,-1._dp)
+                    smat(n_wann/2+i,i,2) = (0._dp,1._dp)
+                    !sigma_z
+                    smat(i,i,3) = 1._dp 
+                    smat(n_wann/2+i,n_wann/2+i,3) = -1._dp 
+                end do
+            
+            else
+                !sigma_x
+                do i =1,projs%n_orbs(atom)/2
+                    orb = projs%orbs(i,atom)
+                    smat(orb,n_wann/2+orb,1) = 1._dp
+                    smat(n_wann/2+orb,orb,1) = 1._dp
+                end do
+
+                !sigma_y
+                do i =1,projs%n_orbs(atom)/2
+                    orb = projs%orbs(i,atom)
+                    smat(orb,n_wann/2+orb,2) = (0._dp,-1._dp)
+                    smat(n_wann/2+orb,orb,2) = (0._dp,1._dp)
+                end do
+
+                !sigma_z
+                do i =1,projs%n_orbs(atom)/2
+                    orb = projs%orbs(i,atom)
+                    smat(orb,orb,3) = 1._dp 
+                    smat(n_wann/2+orb,n_wann/2+orb,3) = -1._dp 
+                end do
+            endif
+
+        else if (self%s_type == 1) then
+            
+            if ( atom_index == 0 ) then
+            
+                do i =1,n_wann/2
+                    !sigma_x
+                    smat(2*i-1, 2*i, 1) = 1._dp
+                    smat(2*i, 2*i-1, 1) = 1._dp
+                    !sigma_y
+                    smat(2*i-1, 2*i, 2) = (0._dp,-1._dp)
+                    smat(2*i, 2*i-1, 2) = (0._dp,1._dp)
+                    !sigma_z
+                    smat(2*i-1,2*i-1,3) = 1._dp 
+                    smat(2*i,2*i,3) = -1._dp 
+                end do
+
+            else
+                do i =1,projs%n_orbs(atom)
+                    orb = projs%orbs(i,atom)
+                    if ( modulo(orb,2) == 0 ) then
+                        smat(orb-1,orb,1) = 1._dp 
+                        smat(orb-1,orb,2) = (0._dp,-1._dp)
+                        smat(orb,orb,3) = -1._dp
+                    else
+                        smat(orb+1,orb,1) = 1._dp
+                        smat(orb+1,orb,2) = (0._dp,1._dp) 
+                        smat(orb,orb,3) = 1._dp
+                    end if
+                end do
+            endif
+
+        else if (self%s_type == -1) then
+
+            call read_structure(latt_vecs)
+
+            allocate(exps_vec(self%n_r))
+            !to speed up the calculation we first calculate exp(i*k*R) and then calculate the fourrier
+            !transform as a dot product
+            do i=1,self%n_r
+                !express R in cartesian coordinates in the units of Ang
+                r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3) 
+                !the conjugate is here becase dotc also contains a conjg and we dont want that
+                !has to be divided by r_deg, don't really know why
+                exps_vec(i) = conjg(exp(ii*dot_product(r,k)) / self%r_deg(i))
+            end do
+
+            do i = 1,3
+                if ( atom_index == 0) then
+                    !only the lower diagonal part is calculated
+                    do m=1,n_wann
+                        do n=m, n_wann
+                            if (self%f_type == 1) then
+                                smat(n,m,i) = exp(ii*dot_product(k,self%pos(:,m) - self%pos(:,n))) * dotc(exps_vec,self%smat_r(:,n,m,i))
+                            else 
+                                smat(n,m,i) =  dotc(exps_vec,self%smat_r(:,n,m,i))
+                            end if
+
+                        end do
+                    end do
+                    do m=2,n_wann
+                        do n=1,m-1
+                            smat(n,m,i) = conjg(smat(m,n,i))
+                        end do
+                    end do
+                else
+                    do m=1,projs%n_orbs(atom_index)
+                        do n=1, projs%n_orbs(atom_index)
+                            n_orb = projs%orbs(n,atom_index)
+                            m_orb = projs%orbs(m,atom_index)
+                            if (self%f_type == 1) then
+                                smat(n_orb,m_orb,i) = exp(ii*dot_product(k,self%pos(:,m_orb) - self%pos(:,n_orb))) * &
+                                dotc(exps_vec,self%smat_r(:,n_orb,m_orb,i))
+                            else 
+                                smat(n_orb,m_orb,i) =  dotc(exps_vec,self%smat_r(:,n_orb,m_orb,i))
+                            end if
+                        end do
+                    end do
+                end if
+            end do
+
+        else
+            stop 'wrong s_type'
+        endif
+    
+        !this rotates the spin matrices
+        !should probably also work for a k-dependent spin matrix, but I'm not completely sure about that
+        if ( abs(self%s_rot_angle) > 1e-14 ) then
+            allocate(srot(n_wann,n_wann))
+            allocate(smat_t(n_wann,n_wann,3))
+            allocate(I_mat(n_wann,n_wann))
+
+            I_mat = 0._dp
+            if (atom_index == 0) then
+                do i=1,n_wann
+                    I_mat(i,i) = (1._dp,0._dp)
+                end do
+            else
+                do i =1,projs%n_orbs(atom)
+                    orb = projs%orbs(i,atom)
+                    I_mat(orb,orb) = (1._dp,0._dp)
+                end do
+            end if
+
+
+            srot = cos(self%s_rot_angle/2) * I_mat - (0_dp,1_dp) * sin(self%s_rot_angle/2) * ( smat(:,:,1) * self%s_rot_axis(1) + &
+                    smat(:,:,2) * self%s_rot_axis(2) + smat(:,:,3) * self%s_rot_axis(3) )
+            
+            do i=1,3
+                call gemm(smat(:,:,i),srot,smat_t(:,:,i),transb='C')
+                call gemm(srot,smat_t(:,:,i),smat(:,:,i))
+            end do
+        end if
+
+        if (self%s_type == 0 .or. self%s_type == 1) then
+            self%smat_is_calculated(atom_index) = .true.
+            self%smat_calc(:,:,:,atom_index) = smat
+        end if
+
+    end if
 
 end subroutine
 
-subroutine create_sc2k(self,k,sc2k)
+subroutine def_projs(self,projs)
+    !--------------------------------------------------------------------------
+    !Defines projections on atoms
+    !
+    !Args:
+    !   projs(projs_type): the projections definition as outputed by read_projs
+    !
+    !--------------------------------------------------------------------------
     class(wann_model) :: self
-    real(dp), intent(in) :: k(3)
-    complex(dp), allocatable, intent(out) :: sc2k(:,:,:,:)
+    type(projs_type), intent(in) :: projs
 
-    stop 'sc2 is not implemented for wann_model'
-end subroutine
+    integer :: i
+
+    self%projs = projs
+    self%projs_defined = .true.
+
+    allocate(self%smat_is_calculated(0:projs%n_atoms))
+    allocate(self%smat_calc(self%n_orb,self%n_orb,3,0:projs%n_atoms))
+    do i=0,projs%n_atoms
+        self%smat_is_calculated(i) = .false.
+    end do
+    self%smat_calc(:,:,:,:) = 0_dp
+
+end subroutine 
 
 end module
 

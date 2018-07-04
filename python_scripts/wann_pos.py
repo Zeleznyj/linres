@@ -146,7 +146,7 @@ if print_projs:
     at = 0
     for proj in projs:
         at = at+1
-        print at, proj[0], proj[1:-1]
+        print at, proj[0], proj[1:]
 
     maxnorb = int(max(counts))
     #creates the output file

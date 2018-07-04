@@ -3,32 +3,42 @@ program mag_moms
 use mpi
 use constants
 use input
-use read, only: read_Hr_para, read_structure
-use eval_k, only: create_Hk2,eigen,create_smat,mat_ele
+use eval_k, only: eigen,mat_ele
 use k_integrate, only: cross_product,integrate_sum_1uc_para
+use generic_model
+use wann_model_mod
+use tb_model_mod
+
+implicit none
 
 type(input_type) :: inp
 type(projs_type) :: projs
 integer :: n_wann
-integer :: n_r
-integer, allocatable :: r_deg(:)
-integer, allocatable :: rpts(:,:)
-complex(dp), allocatable :: Hr(:,:,:)
 complex(dp), allocatable :: Hk(:,:)
 real(dp) :: latt_vecs(3,3)
 real(dp), allocatable :: w(:)
 integer :: ierr,rank,ntasks
 real(dp), allocatable :: mag_mom_p(:),mag_mom(:)
-integer :: a,u
+integer :: a,u,n_Ef
+class(gen_model), allocatable :: model
+real(dp) :: vol,Ef
 
 call mpi_init(ierr)
 call mpi_comm_rank(mpi_comm_world,rank,ierr)
 
 call read_input(inp)
-call read_projs(projs)
 call read_structure(latt_vecs)
+call read_projs(projs)
 
-call read_Hr_para(n_wann,n_r,r_deg,rpts,Hr)
+if (inp%model == 'wann') then
+    allocate(wann_model::model)
+else if (inp%model == 'tb') then
+    allocate(tb_model::model)
+end if
+
+call model%init()
+n_wann = model%n_orb
+call model%def_projs(projs)
 
 allocate(mag_mom(3*inp%n_projs),mag_mom_p(3*inp%n_projs))
 
@@ -61,20 +71,23 @@ contains
 
         allocate(mom_k(3*inp%n_projs))
         allocate(ele(n_wann,n_wann))
-        call create_Hk2(r_deg,rpts,Hr,k,Hk)
+        call model%create_Hk(k,Hk)
         call eigen(Hk,w)
 
         mom_k = 0_dp
+
+        n_Ef = size(inp%Ef)
+        Ef = inp%Ef(n_Ef/2+1)
         do i=1,3
 
             do a=1,inp%n_projs
 
                 atom = inp%atoms(a)
-                call create_smat(n_wann,smat,atom,projs)
+                call model%create_smat(k,smat,atom)
                 call mat_ele(smat(:,:,i),Hk,ele)
 
                 do n=1,n_wann
-                    if (w(n) < inp%Ef ) then
+                    if (w(n) < Ef ) then
                         mom_k((a-1)*3+i) = mom_k((a-1)*3+i) + ele(n,n)
                     end if
                 end do

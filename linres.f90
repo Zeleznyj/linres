@@ -30,7 +30,7 @@ type(projs_type) :: projs
 integer, allocatable :: atoms(:)
 class(gen_model), allocatable :: model
 
-character(len=100), parameter :: version = '0.3.5'
+character(len=100), parameter :: version = '0.3.6'
 character(len=100), parameter :: output_file = 'linres_out'
 times = 0_dp
 
@@ -62,6 +62,11 @@ endif
 !if there are projections read them
 if (inp%n_projs > 0) then
     call read_projs(projs)
+    if (inp%model == 'wann') then
+        call model%def_projs(projs)
+    else if (inp%model == 'tb') then
+        call model%def_projs(projs)
+    endif
 endif
 
 nktot = inp%nk(1)*inp%nk(2)*inp%nk(3)
@@ -204,9 +209,6 @@ if ( rank == 0 ) then
     write(u,*) '*****************************'
     write(u,*) 'Input parameters'
     write(u,*) 'Calculation:', inp%linres
-    if (inp%linres == 'she2') then
-        write(u,*) 'sc2 type:', model%sc2_type
-    end if
     write(u,*) 'Model:', inp%model
     write(u,*) 'nk:', inp%nk(:)
     write(u,*) 'gamma:', inp%gam(:)
@@ -253,11 +255,7 @@ contains
 
         real(dp), allocatable :: Xo(:,:,:,:,:)
 
-        if (inp%n_projs > 0) then 
-            call linres_k(k,model,inp,Xo,projs,times)
-        else
-            call linres_k(k,model,inp,Xo,times=times)
-        endif
+        call linres_k(k,model,inp,Xo,times=times)
         func = reshape(Xo,[inp%n_op1*3*n_gam*nEf*n_fors])
 
     end function

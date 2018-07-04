@@ -69,7 +69,7 @@ subroutine mat_ele(mat,evecs,ele)
 
 end subroutine
 
-subroutine linres_k(k,model,inp,X,projs,times)
+subroutine linres_k(k,model,inp,X,times)
     !--------------------------------------------------------------------------
     !Evaluates the interband CISP at point k. When integrated over k, this
     !gives the interband cisp.
@@ -101,7 +101,6 @@ subroutine linres_k(k,model,inp,X,projs,times)
     class(gen_model) :: model
     type(input_type), intent(in) :: inp
     real(dp), intent(out), allocatable :: X(:,:,:,:,:)
-    type(projs_type), intent(in), optional :: projs
     real(dp), optional, intent(inout) :: times(10,2)
 
     complex(dp), allocatable :: Hk(:,:)
@@ -110,7 +109,6 @@ subroutine linres_k(k,model,inp,X,projs,times)
     real(dp), allocatable :: w(:)
     complex(dp), allocatable :: vk_ele(:,:,:)
     complex(dp), allocatable :: op1_ele(:,:,:)
-    complex(dp), allocatable :: sc2k(:,:,:,:)
     complex(dp), allocatable :: svmat(:,:)
     integer :: n_wann
     integer :: n_gam,nEf
@@ -234,7 +232,7 @@ subroutine linres_k(k,model,inp,X,projs,times)
             endif
             !timing3>>>>>>>>>>>>>>>>>>>>
 
-            call model%create_smat(k,smat,atoms(n),projs)
+            call model%create_smat(k,smat,atoms(n))
 
             !timing3<<<<<<<<<<<<<<<<<<<<
             if (present(times)) then
@@ -294,17 +292,6 @@ subroutine linres_k(k,model,inp,X,projs,times)
                 call mat_ele(svmat,Hk,op1_ele(:,:,3*(i-1)+j))
             end do
         end do
-    else if (inp%linres == 'she2') then
-        if (inp%model == 'tb') then
-            call model%create_sc2k(k,sc2k)
-            do j=1,3
-                do i=1,3
-                    call mat_ele(sc2k(:,:,i,j),Hk,op1_ele(:,:,3*(i-1)+j))
-                end do
-            end do
-        else
-            stop 'she2 not supported for wann'
-        end if
     else
         write(*,*) inp%linres, 'is a wrong switch'
         stop 'wrong switch'
