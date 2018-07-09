@@ -710,7 +710,7 @@ subroutine create_smat(self,k,smat,atom)
         atom_index = atom
     end if
 
-    if (present(atom)) then
+    if (atom_index /= 0) then
         if (.not. self%projs_defined) then
             stop 'projs must be defined to use projections'
         end if
