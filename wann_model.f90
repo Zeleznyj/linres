@@ -178,11 +178,6 @@ subroutine init(self)
         call self%read_pos()
     end if
 
-    do i=1,self%n_orb
-        write(*,*) self%pos(:,i)
-    end do
-
-
     n_wann = self%n_orb
 
     allocate(self%r_deg(self%n_r))
