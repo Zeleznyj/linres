@@ -69,6 +69,9 @@ subroutine read_pos(self)
     rewind u
 
     read(u,*) 
+    read(u,*) 
+    read(u,*) 
+    read(u,*) 
 
     do i=1,self%n_orb
         read(u,*) self%pos(:,i)
@@ -174,6 +177,11 @@ subroutine init(self)
     if (self%f_type > 0) then
         call self%read_pos()
     end if
+
+    do i=1,self%n_orb
+        write(*,*) self%pos(:,i)
+    end do
+
 
     n_wann = self%n_orb
 
