@@ -11,9 +11,10 @@ module wann_model_mod
 
 use generic_model
 use constants
-use input
+use input, only: read_structure, parse_input, json_get_matrix, projs_type
 use blas95
 use mpi
+use json_module
 
 implicit none
 
@@ -25,7 +26,7 @@ type, extends (gen_model) :: wann_model
     complex(dp), allocatable :: Hr(:,:,:)
 
     logical :: use_x
-    character(len=100) :: wann_prefix
+    character(len=:), allocatable :: wann_prefix
 
     real(dp), allocatable :: pos(:,:)
     complex(dp), allocatable :: vr(:,:,:,:)
@@ -37,6 +38,7 @@ type, extends (gen_model) :: wann_model
     logical :: projs_defined
     logical, allocatable :: smat_is_calculated(:)
     complex(dp), allocatable :: smat_calc(:,:,:,:)
+    real(dp) :: latt_vecs(3,3)
 
     contains
         procedure :: init
@@ -48,6 +50,8 @@ type, extends (gen_model) :: wann_model
         procedure, private :: create_vr
         procedure, private :: find_r
         procedure, private :: read_smat_r
+        procedure, private :: read_wann_input
+        procedure, private :: read_wann_ham
 end type
 
 contains
@@ -69,10 +73,130 @@ subroutine read_pos(self)
     rewind u
 
     read(u,*) 
+    read(u,*) 
+    read(u,*) 
+    read(u,*) 
 
     do i=1,self%n_orb
         read(u,*) self%pos(:,i)
     end do
+
+end subroutine
+
+subroutine read_wann_input(self)
+
+    class(wann_model) :: self
+    
+    type(json_file) :: json
+    character(len=:), allocatable :: file_string
+    logical :: found,found2
+    character(len=:), allocatable :: variable_path
+    real(dp) :: rot_angle_t
+    real(dp), allocatable :: rot_axis_t(:)
+    integer :: i
+
+    json = parse_input()
+
+    call json%get('wann.prefix',self%wann_prefix,found)
+    if (.not. found) stop 'wann.prefix missing'
+
+    call json%get('wann.f_type',self%f_type,found)
+    if (.not. found) then
+        stop 'wannier.f_type not present in the input file'
+    endif
+    if (self%f_type < 0) then
+        self%use_x = .true.
+    else 
+        self%use_x = .false.
+    end if
+
+    call json%get('wann.s_type',self%s_type,found)
+    if (.not. found) then
+        stop 'wannier.s_type not present in the input file'
+    endif
+
+    if ( self%f_type > 0) then
+        variable_path = 'wann.centers'
+        call json_get_matrix(json,variable_path,self%pos,found,trans=.true.)
+        if (.not. found) stop 'wann.centers are missing or incorrect format'
+        if (size(self%pos,1) /= 3) stop 'wrong dimension of the wann.centers'
+    endif
+
+    call json%get('wann.s_rot_angle',rot_angle_t,found)
+    call json%get('wann.s_rot_axis',rot_axis_t,found2)
+    if ( (found .and. (.not. found2) ) .or. (found2 .and. (.not. found)) ) then
+        stop 'When wannier.s_rot_angle is pressent then also s_rot_axis must be present and vice versa'
+    endif
+    if (found) then
+        self%s_rot_angle = pi * rot_angle_t
+        if (size(rot_axis_t) /= 3) then
+            stop 'wrong wannier.s_rot_axis dimension'
+        endif
+        self%s_rot_axis = rot_axis_t
+    endif
+
+    if (.not. found) then
+        self%s_rot_angle = 0._dp
+        self%s_rot_axis = 0._dp
+    endif
+
+end subroutine
+
+subroutine read_wann_ham(self)
+
+    class(wann_model) :: self
+
+    integer :: i,u,n_wann,nl,r_i,stat
+    integer :: orb1,orb2
+    real(dp) :: val(2)
+    integer :: r(3),r_curr(3)
+    character(len=:), allocatable :: Hr_file
+
+    Hr_file = trim(self%wann_prefix) // '_hr.dat'
+    open(newunit=u, file=Hr_file, status='old')
+
+    read(u,*) 
+    read(u,*) self%n_orb
+    read(u,*) self%n_r
+
+    n_wann = self%n_orb
+
+    allocate(self%r_deg(self%n_r))
+    allocate(self%rpts(3,self%n_r))
+    allocate(self%Hr(self%n_r,n_wann,n_wann))
+
+    self%Hr = 0._dp
+
+    !read the degeneracies of the Wigner-Seitz grid points
+    nl = self%n_r/15
+    do i=1,nl
+        read(u,*) self%r_deg(1+(i-1)*15:i*15)
+    end do
+    read(u,*) self%r_deg(nl*15+1:self%n_r)
+
+    r_i = 0
+    !reads the actual Hamiltonian and makes a list of all positions
+    do 
+        read(u,*,iostat=stat) r(:), orb1, orb2, val(:)
+        if (stat /= 0) exit
+
+        if (r_i == 0) then 
+            r_i = 1
+            r_curr = r
+            self%rpts(:,r_i) = r
+        endif 
+
+        if (.not. all(r == r_curr)) then
+            r_i = r_i + 1
+            self%rpts(:,r_i) = r
+            r_curr = r
+        endif
+
+        self%Hr(r_i,orb1,orb2) = cmplx(val(1),val(2))
+
+    end do
+
+    close(u)
 
 end subroutine
 
@@ -141,78 +265,18 @@ subroutine init(self)
 
     self%projs_defined = .false.
 
-    inquire(file='input_wann',exist=ex)
-    if (ex) then
-        open(newunit=k, file='input_wann', status='old')
+    call self%read_wann_input()
 
-        read(k,*) self%wann_prefix
-        read(k,*) ux
-        if (ux < 0) then
-            self%use_x = .true.
-        else 
-            self%use_x = .false.
-        end if
-        self%f_type = ux
-        read(k,*) self%s_type
-        read(k,*) rot_angle_t, self%s_rot_axis
-        self%s_rot_angle = pi * rot_angle_t
-    else
-        self%f_type = 0
-        write(*,*) 'WARNING: input_wann file not present!'
-        write(*,*) 'setting f_type to 0'
-        write(*,*) 'this is in many cases accurate, but can cause problems'
-        self%wann_prefix = 'wannier90'
-    end if
+    call self%read_wann_ham()
 
-    Hr_file = trim(self%wann_prefix) // '_hr.dat'
-    open(newunit=u, file=Hr_file, status='old')
-
-    read(u,*) 
-    read(u,*) self%n_orb
-    read(u,*) self%n_r
-
-    if (self%f_type > 0) then
-        call self%read_pos()
-    end if
+    call read_structure(self%latt_vecs)
 
     n_wann = self%n_orb
 
-    allocate(self%r_deg(self%n_r))
-    allocate(self%rpts(3,self%n_r))
-    allocate(self%Hr(self%n_r,n_wann,n_wann))
-
-    self%Hr = 0._dp
-
-    !read the degeneracies of the Wigner-Seitz grid points
-    nl = self%n_r/15
-    do i=1,nl
-        read(u,*) self%r_deg(1+(i-1)*15:i*15)
-    end do
-    read(u,*) self%r_deg(nl*15+1:self%n_r)
-
-    r_i = 0
-    !reads the actual Hamiltonian and makes a list of all positions
-    do 
-        read(u,*,iostat=stat) r(:), orb1, orb2, val(:)
-        if (stat /= 0) exit
-
-        if (r_i == 0) then 
-            r_i = 1
-            r_curr = r
-            self%rpts(:,r_i) = r
-        endif 
-
-        if (.not. all(r == r_curr)) then
-            r_i = r_i + 1
-            self%rpts(:,r_i) = r
-            r_curr = r
-        endif
-
-        self%Hr(r_i,orb1,orb2) = cmplx(val(1),val(2))
-
-    end do
-
-    close(k)
+    !check if we have the correct number of wannier centers
+    if ( self%f_type > 0) then
+        if (size(self%pos,2) /= n_wann) stop 'wrong dimension of the wann.centers'
+    endif
 
     if (self%use_x) then
         call mpi_comm_rank(mpi_comm_world,rank,ierr)
@@ -224,8 +288,6 @@ subroutine init(self)
         end if
         call mpi_bcast(self%vr,3*self%n_r*self%n_orb*self%n_orb,mpi_double_complex,0,mpi_comm_world,ierr)
     end if
-
-    close(u)
 
     if ( self%s_type == -1) then
         call self%read_smat_r()
@@ -272,7 +334,7 @@ subroutine create_Hk(self,k,Hk)
 
     allocate(exps_vec(n_r))
 
-    call read_structure(latt_vecs)
+    latt_vecs = self%latt_vecs
 
     !to speed up the calculation we first calculate exp(i*k*R) and then calculate the fourrier
     !transform as a dot product
@@ -340,7 +402,7 @@ subroutine create_vk(self,k,vk,ind)
     allocate(vk(n_wann,n_wann,3))
     vk(:,:,:) = 0_dp
 
-    call read_structure(latt_vecs)
+    latt_vecs = self%latt_vecs
 
     if (self%use_x) then
 
@@ -589,7 +651,7 @@ subroutine create_vr(self)
 
     write(*,*) 'the commutator is done'
 
-    call read_structure(latt_vecs)
+    latt_vecs = self%latt_vecs
 
     if (self%f_type == -3) then
         do r=1,self%n_r
@@ -710,7 +772,7 @@ subroutine create_smat(self,k,smat,atom)
         atom_index = atom
     end if
 
-    if (present(atom)) then
+    if (atom_index /= 0) then
         if (.not. self%projs_defined) then
             stop 'projs must be defined to use projections'
         end if
@@ -802,7 +864,7 @@ subroutine create_smat(self,k,smat,atom)
 
         else if (self%s_type == -1) then
 
-            call read_structure(latt_vecs)
+            latt_vecs = self%latt_vecs
 
             allocate(exps_vec(self%n_r))
             !to speed up the calculation we first calculate exp(i*k*R) and then calculate the fourrier
@@ -821,7 +883,8 @@ subroutine create_smat(self,k,smat,atom)
                     do m=1,n_wann
                         do n=m, n_wann
                             if (self%f_type == 1) then
-                                smat(n,m,i) = exp(ii*dot_product(k,self%pos(:,m) - self%pos(:,n))) * dotc(exps_vec,self%smat_r(:,n,m,i))
+                                smat(n,m,i) = exp(ii*dot_product(k,self%pos(:,m) - self%pos(:,n))) * &
+                                    dotc(exps_vec,self%smat_r(:,n,m,i))
                             else 
                                 smat(n,m,i) =  dotc(exps_vec,self%smat_r(:,n,m,i))
                             end if

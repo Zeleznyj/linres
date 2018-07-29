@@ -30,8 +30,7 @@ type(projs_type) :: projs
 integer, allocatable :: atoms(:)
 class(gen_model), allocatable :: model
 
-character(len=100), parameter :: version = '0.3.6'
-character(len=100), parameter :: output_file = 'linres_out'
+character(len=100), parameter :: version = '0.4.0a1'
 times = 0_dp
 
 call mpi_init(ierr)
@@ -44,6 +43,14 @@ call mpi_comm_size(mpi_comm_world,ntasks,ierr)
 call read_structure(latt_vecs)
 
 call read_input(inp)
+
+write(*,*) 'Parsed input'
+write(*,*) '*****************************'
+call write_input()
+write(*,*) '*****************************'
+write(*,*) ''
+
+call test_input(inp)
 
 !we initialize the model chosen in the input
 if (inp%model == 'wann') then
@@ -122,82 +129,81 @@ endif
 
 !prints the output
 if (rank == 0) then
-    open(newunit=u, file=output_file, recl=300)
-    write(u,*) 'Version: ', version
-    write(u,*) 'total number of k-points', inp%nk(1)*inp%nk(2)*inp%nk(3)
-    write(u,*) 'number of processes', ntasks
-    write(u,*) 'reading input took', t2-t1, 's'
-    write(u,*) 'calculation took', t4-t3, 's'
-    write(u,*) 'time per 1 process and 1000 k points', (t4-t3) * ntasks / (inp%nk(1)*inp%nk(2)*inp%nk(3))
-    write(u,*) 
-    write(u,*) 'Detailed timings:'
-    write(u,*) 'constructing the velocity operator took:', times(1,2)-times(1,1), 's'
-    write(u,*) 'constructing Hk took:', times(7,2)-times(7,1), 's'
-    write(u,*) 'diagonalizing the Hamiltonian took:', times(8,2)-times(8,1), 's'
-    write(u,*) 'constructing the spin-operator (for all projections) took:', times(3,2)-times(3,1), 's'
-    write(u,*) 'matrix elements of velocity took:', times(2,2)-times(2,1), 's'
-    write(u,*) 'matrix elements of spin(for all projections) took:', times(4,2)-times(4,1), 's'
-    write(u,*) 'evaluating all the linear response formulas for all gammas took:', times(5,2)-times(5,1), 's'
-    write(u,*) 'linres_k total:', times(6,2)-times(6,1), 's'
-    write(u,*) 
+    write(*,*) 'Version: ', version
+    write(*,*) 'total number of k-points', inp%nk(1)*inp%nk(2)*inp%nk(3)
+    write(*,*) 'number of processes', ntasks
+    write(*,*) 'reading input took', t2-t1, 's'
+    write(*,*) 'calculation took', t4-t3, 's'
+    write(*,*) 'time per 1 process and 1000 k points', (t4-t3) * ntasks / (inp%nk(1)*inp%nk(2)*inp%nk(3))
+    write(*,*) 
+    write(*,*) 'Detailed timings:'
+    write(*,*) 'constructing the velocity operator took:', times(1,2)-times(1,1), 's'
+    write(*,*) 'constructing Hk took:', times(7,2)-times(7,1), 's'
+    write(*,*) 'diagonalizing the Hamiltonian took:', times(8,2)-times(8,1), 's'
+    write(*,*) 'constructing the spin-operator (for all projections) took:', times(3,2)-times(3,1), 's'
+    write(*,*) 'matrix elements of velocity took:', times(2,2)-times(2,1), 's'
+    write(*,*) 'matrix elements of spin(for all projections) took:', times(4,2)-times(4,1), 's'
+    write(*,*) 'evaluating all the linear response formulas for all gammas took:', times(5,2)-times(5,1), 's'
+    write(*,*) 'linres_k total:', times(6,2)-times(6,1), 's'
+    write(*,*) 
     if (inp%linres == 'cisp') then
-        write(u,*) 'CISP in units of hbar*V/m'
+        write(*,*) 'CISP in units of hbar*V/m'
     elseif (inp%linres == 'cond') then
-        write(u,*) 'Conductivity in units of 1/(Ohm*cm)'
+        write(*,*) 'Conductivity in units of 1/(Ohm*cm)'
     elseif (inp%linres == 'she' .or. inp%linres == 'she2') then
-        write(u,*) 'SHE in units of hbar/e/Omega/cm'
+        write(*,*) 'SHE in units of hbar/e/Omega/cm'
     endif
 
     
     do l=1,n_gam
-        write(u,*) '*****************************'
-        write(u,*) 'Gamma: ', inp%gam(l)
+        write(*,*) '*****************************'
+        write(*,*) 'Gamma: ', inp%gam(l)
         do q=1,nEf
             if ( nEf > 1) then
-                write(u,*)
-                write(u,*) 'fermi level:', inp%Ef(q)
+                write(*,*)
+                write(*,*) 'fermi level:', inp%Ef(q)
             endif
             do n=1,n_projs
                 if (inp%n_projs > 0 ) then
                     if (inp%atoms(n)==0) then
-                        write(u,*) 'Total:'
+                        write(*,*) 'Total:'
                     else
-                        write(u,*) 'Projection on atom', inp%atoms(n)
+                        write(*,*) 'Projection on atom', inp%atoms(n)
                     endif
                 endif
                 do m=1,inp%n_even
-                    write(u,*) 'Even part, formula: ', inp%for_even(m)
+                    write(*,*) 'Even part, formula: ', inp%for_even(m)
                     if (inp%linres == 'cond' .or. inp%linres == 'cisp') then
                         do i =1,3
-                            write(u,*) (Xtot((n-1)*3+i,j,l,q,m),j=1,3)
+                            write(*,*) (Xtot((n-1)*3+i,j,l,q,m),j=1,3)
                         end do
                     else if (inp%linres == 'she' .or. inp%linres == 'she2') then
                         do i=1,3
-                            write(u,*) 'spin_component', i
+                            write(*,*) 'spin_component', i
                             do j=1,3
-                                write(u,*) (Xtot((i-1)*3+j,o,l,q,m),o=1,3)
+                                write(*,*) (Xtot((i-1)*3+j,o,l,q,m),o=1,3)
                             end do
-                            write(u,*)
+                            write(*,*)
                         end do
                     end if
-                    write(u,*)
+                    write(*,*)
                 end do
                 do m=1,inp%n_odd
-                    write(u,*) 'Odd part, formula: ', inp%for_odd(m)
+                    write(*,*) 'Odd part, formula: ', inp%for_odd(m)
                     if (inp%linres == 'cond' .or. inp%linres == 'cisp') then
                         do i =1,3
-                            write(u,*) (Xtot((n-1)*3+i,j,l,q,m+inp%n_even),j=1,3)
+                            write(*,*) (Xtot((n-1)*3+i,j,l,q,m+inp%n_even),j=1,3)
                         end do
                     else if (inp%linres == 'she' .or. inp%linres == 'she2') then
                         do i=1,3
-                            write(u,*) 'spin_component', i
+                            write(*,*) 'spin_component', i
                             do j=1,3
-                                write(u,*) (Xtot((i-1)*3+j,o,l,q,m+inp%n_even),o=1,3)
+                                write(*,*) (Xtot((i-1)*3+j,o,l,q,m+inp%n_even),o=1,3)
                             end do
-                            write(u,*)
+                            write(*,*)
                         end do
                     end if
-                    write(u,*)
+                    write(*,*)
                 end do
             end do
         end do
@@ -205,37 +211,37 @@ if (rank == 0) then
 endif
 
 if ( rank == 0 ) then
-    write(u,*) 
-    write(u,*) '*****************************'
-    write(u,*) 'Input parameters'
-    write(u,*) 'Calculation:', inp%linres
-    write(u,*) 'Model:', inp%model
-    write(u,*) 'nk:', inp%nk(:)
-    write(u,*) 'gamma:', inp%gam(:)
-    write(u,*) 'Ef:', inp%Ef(:)
-    write(u,*) 'Even formulas:', inp%for_even(:)
-    write(u,*) 'odd formulas:', inp%for_odd(:)
-    write(u,*) 'Epsilon:', inp%eps
+    write(*,*) 
+    write(*,*) '*****************************'
+    write(*,*) 'Input parameters'
+    write(*,*) 'Calculation:', inp%linres
+    write(*,*) 'Model:', inp%model
+    write(*,*) 'nk:', inp%nk(:)
+    write(*,*) 'gamma:', inp%gam(:)
+    write(*,*) 'Ef:', inp%Ef(:)
+    write(*,*) 'Even formulas:', inp%for_even(:)
+    write(*,*) 'odd formulas:', inp%for_odd(:)
+    write(*,*) 'Epsilon:', inp%eps
     if (inp%n_projs > 0) then
-        write(u,*) 'Projections:', inp%atoms(:)
+        write(*,*) 'Projections:', inp%atoms(:)
     end if
     if (inp%model == 'wann') then
-        write(u,*) 'f_type:', model%f_type
+        write(*,*) 'f_type:', model%f_type
     end if
 endif
 
 !This just dumps the Xtot array without any formatting (though it is a formatted file in the fortran
 !terminology)
 if (rank == 0 ) then
-    write(u,*) 
-    write(u,*) '*****************************'
-    write(u,*) 'Unformatted output:'
+    write(*,*) 
+    write(*,*) '*****************************'
+    write(*,*) 'Unformatted output:'
     do i=1,inp%n_op1
         do j=1,3
             do l=1,n_gam
                 do q=1,nEf
                     do m=1,n_fors
-                        write(u,*) i,j,inp%gam(l),inp%Ef(q),m,Xtot(i,j,l,q,m)
+                        write(*,*) i,j,inp%gam(l),inp%Ef(q),m,Xtot(i,j,l,q,m)
                     end do
                 end do
             end do
