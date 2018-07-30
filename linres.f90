@@ -44,11 +44,13 @@ call read_structure(latt_vecs)
 
 call read_input(inp)
 
-write(*,*) 'Parsed input'
-write(*,*) '*****************************'
-call write_input()
-write(*,*) '*****************************'
-write(*,*) ''
+if (rank == 0) then 
+    write(*,*) 'Parsed input'
+    write(*,*) '*****************************'
+    call write_input()
+    write(*,*) '*****************************'
+    write(*,*) ''
+endif
 
 call test_input(inp)
 
