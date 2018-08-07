@@ -25,6 +25,7 @@ with open(wann_prefix+'.wout') as f:
 for i in range(len(wout)):
     if 'Cartesian Coordinate' in wout[i]:
         struct_start = i
+        break
 
 #This read the atomic positions
 atoms = []

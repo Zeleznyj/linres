@@ -35,7 +35,7 @@ def read_result(dire='.',fil='linres_out'):
         vs[i] = int(v)
     if version == '0.1.0':
         return result_0_1_0(dire,fil)
-    elif vs[0] == 0 and vs[1] == 2:
+    elif vs[0] >= 0 and vs[1] >= 2:
         return result(dire,fil)
     else:
         print 'unknown version'
