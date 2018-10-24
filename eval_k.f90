@@ -117,6 +117,7 @@ subroutine linres_k(k,model,inp,X,times)
     integer, allocatable :: atoms(:)
     integer :: i,j,l,m,n,q
     real(dp) :: t
+    real(dp) :: Xboltz2(3,3,3)
 
     !timing6<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
@@ -189,7 +190,7 @@ subroutine linres_k(k,model,inp,X,times)
     n_op1 = inp%n_op1
 
     allocate(op1_ele(n_wann,n_wann,n_op1))
-    allocate(X(n_op1,3,n_gam,nEf,inp%n_even+inp%n_odd))
+    allocate(X(n_op1,3,n_gam,nEf,inp%n_fors))
     X = 0_dp
 
     !timing2<<<<<<<<<<<<<<<<<<<<
@@ -292,9 +293,6 @@ subroutine linres_k(k,model,inp,X,times)
                 call mat_ele(svmat,Hk,op1_ele(:,:,3*(i-1)+j))
             end do
         end do
-    else
-        write(*,*) inp%linres, 'is a wrong switch'
-        stop 'wrong switch'
     endif
 
     !timing5<<<<<<<<<<<<<<<<<<<<
@@ -305,32 +303,27 @@ subroutine linres_k(k,model,inp,X,times)
     !timing5>>>>>>>>>>>>>>>>>>>>
 
     !a loop over all the even formulas
-    do m=1,inp%n_even
+    do m=1,inp%n_fors
         !for this formula, the gamma dependence is 1/Gamma so we don't have to calculate for
         !all gammas
         do q=1,nEf
-            if (inp%for_even(m) == 1) then
-                X(:,:,1,q,m) = even_eval(inp%gam(1),inp%Ef(q),w,op1_ele,vk_ele,inp%for_even(m),inp%eps)
+            if ( inp%formulas(m) == 1 ) then
+                X(:,:,1,q,m) = linres_eval(inp%gam(1),inp%Ef(q),w,op1_ele,vk_ele,inp%formulas(m),inp%eps)
                 do l=2,n_gam
                     X(:,:,l,q,m) = X(:,:,1,q,m) * inp%gam(1) / inp%gam(l)
                 end do
 
+            else if ( inp%formulas(m) == 21 ) then
+                Xboltz2 = boltzmann2_eval(inp%Ef(q),w,vk_ele,inp%T,inp%formulas(m))
+                do l=1,n_gam
+                    X(:,:,l,q,m) = reshape(Xboltz2,(/9,3/)) / inp%gam(l)**2
+                end do
             !for other formulas we loop over gamma
             else
                 do l=1,n_gam
-                    X(:,:,l,q,m) = even_eval(inp%gam(l),inp%Ef(q),w,op1_ele,vk_ele,inp%for_even(m),inp%eps)
+                    X(:,:,l,q,m) = linres_eval(inp%gam(l),inp%Ef(q),w,op1_ele,vk_ele,inp%formulas(m),inp%eps)
                 end do
             endif
-        end do
-    end do
-
-    !a loop over all the odd formulas
-    do m=1,inp%n_odd
-        !a loop over gamma values
-        do q=1,nEf
-            do l=1,n_gam
-                X(:,:,l,q,m+inp%n_even) = odd_eval(inp%gam(l),inp%Ef(q),w,op1_ele,vk_ele, inp%for_odd(m))
-            end do
         end do
     end do
 
@@ -350,7 +343,7 @@ subroutine linres_k(k,model,inp,X,times)
 
 end subroutine
 
-function even_eval(gam,Ef,w,mat1,mat2,formula,eps) result(x)
+function linres_eval(gam,Ef,w,mat1,mat2,formula,eps) result(x)
     !--------------------------------------------------------------------------
     !Evaluates the interband linear response formula at point k.
     !--------------------------------------------------------------------------
@@ -367,7 +360,7 @@ function even_eval(gam,Ef,w,mat1,mat2,formula,eps) result(x)
 
     integer :: i,j,n,m,n_wann
     integer :: nmat1,nmat2
-    real(dp) :: f
+    real(dp) :: f,f2,f3
     complex(dp), allocatable :: vec1(:),vec2(:),vec3(:),vec4(:)
     complex(dp), allocatable :: mat3(:,:)
     real(dp) :: t(5,2),tt
@@ -396,6 +389,7 @@ function even_eval(gam,Ef,w,mat1,mat2,formula,eps) result(x)
             end do
         end do
         x = x * (-eele) * hbar / (2*gam)
+
     elseif (formula == 2) then
         do n=1,n_wann
             do m=1,n_wann
@@ -409,138 +403,7 @@ function even_eval(gam,Ef,w,mat1,mat2,formula,eps) result(x)
         end do
         x = x * (-eele)*hbar/pi
 
-    !just some testing switch
-    elseif (formula == 21) then
-
-        tt = mpi_wtime()
-        t(2,1) = t(2,1) + tt
-        do n=1,n_wann
-            do m=1,n_wann
-                mat3(n,m) =  gam**2 / ( ((Ef-w(n))**2 + gam**2) * ((Ef-w(m))**2 + gam**2) )
-            end do
-        end do
-
-        allocate(order(n_wann**2))
-        do n=1,n_wann**2
-            order=n_wann**2+1-n
-        end do
-        vec3 = reshape(mat3,[n_wann**2])
-        tt = mpi_wtime()
-        t(2,2) = t(2,2) + tt
-
-        do i=1,nmat1
-            do j=1,nmat2
-
-                tt = mpi_wtime()
-                t(3,1) = t(3,1) + tt
-                vec1 = reshape(mat1(:,:,i),[n_wann**2])
-                vec2 = reshape(mat2(:,:,j),[n_wann**2],order=order)
-                tt = mpi_wtime()
-                t(3,2) = t(3,2) + tt
-
-                tt = mpi_wtime()
-                t(4,1) = t(4,1) + tt
-                call vzmul(n_wann**2,vec2,vec3,vec4)
-                x(i,j) = dotu(vec1,vec4)
-                tt = mpi_wtime()
-                t(4,2) = t(4,2) + tt
-
-            end do
-        end do
-
-        write(*,*) 'mat3', t(2,2)-t(2,1)
-        write(*,*) 'reshape', t(3,2)-t(3,1)
-        write(*,*) 'eval', t(4,2)-t(4,1)
-        x = x * eele*hbar/pi
-
-    !just some testing switch
-    elseif (formula == 22) then
-
-!        t(2,1) = mpi_wtime()
-        do n=1,n_wann
-            do m=1,n_wann
-                mat3(n,m) =  gam**2 / ( ((Ef-w(n))**2 + gam**2) * ((Ef-w(m))**2 + gam**2) )
-            end do
-        end do
-
-!        t(2,2) = mpi_wtime()
-
-    !just some testing switch
-        t(3,1) = mpi_wtime()
-        write(*,*) nmat1,nmat2
-        do i=1,nmat1
-            do j=1,nmat2
-
-                do n=1,n_wann
-                    do m=1,n_wann
-                        x(i,j) = x(i,j) + mat1(n,m,i)*mat2(m,n,j)*mat3(n,m)
-                    end do
-                end do
-
-            end do
-        end do
-        t(3,2) = mpi_wtime()
-
-        x = x * eele*hbar/pi
-    elseif (formula /= 0) then
-        stop 'wrong intraband switch'
-    endif
-
-
-end function
-
-
-function odd_eval(gam,Ef,w,mat1,mat2,formula) result(x)
-    !--------------------------------------------------------------------------
-    !Evaluates the interband linear response formula at point k.
-    !
-    !Description:
-    !   The expression evaluated is from Phys. Rev. B 91, 134402 (2015), Eq. 4:
-    !   2e\hbar \sum_{n\neq m} Im(mat1_nm * mat2_mn) (gam**2-(E_kn-E_km)**2)
-    !       / ((E_kn-E_km)**2+gam**2) ; for n, m such that E_kn < Ef and E_km> Ef
-    !   This is equivalent to: 
-
-    !   e\hbar \sum_{n\neq m} Im(mat1_nm * mat2_nm)(gam**2-(E_kn-E_km)**2)
-    !       / ((E_kn-E_km)**2+gam**2) * (f_kn-f_km)
-    !   and also to:
-    !   2e\hbar \sum_{n\neq m} Im(mat1_nm * mat2_nm) (gam**2-(E_kn-E_km)**2)
-    !       / ((E_kn-E_km)**2+gam**2) * f_kn
-    !
-    !Args:
-    !   gam: value of Gamma
-    !   Ef: the Fermi level
-    !   w: the eigenvalues
-    !   mat1: matrix elements of operator 1
-    !   mat2: matrix elements of operator 2
-    !
-    !Returns:
-    !   x: the result
-    !--------------------------------------------------------------------------
-
-    real(dp), intent(in) :: gam
-    real(dp), intent(in) :: Ef
-    real(dp), intent(in) :: w(:)
-    complex(dp), intent(in) :: mat1(:,:,:)
-    complex(dp), intent(in) :: mat2(:,:,:)
-    integer, intent(in) :: formula
-
-    real(dp), allocatable :: x(:,:)
-
-    integer :: n_wann
-    integer :: n,m,i,j
-    integer :: nmat1,nmat2
-    real(dp) :: f,f2,f3
-
-    n_wann = size(w)
-
-    nmat1 = size(mat1,3)
-    nmat2 = size(mat2,3)
-
-    allocate(x(nmat1,nmat2))
-
-    x = 0._dp
-
-    if (formula == 1) then
+    elseif (formula == 11) then
         do n=1,n_wann
             do m=1,n_wann
                 if ( n /= m) then
@@ -557,7 +420,8 @@ function odd_eval(gam,Ef,w,mat1,mat2,formula) result(x)
         end do
         x = x * 2
         x = x * eele * hbar
-    elseif (formula == 2) then
+
+    elseif (formula == 12) then
         do n=1,n_wann
             do m=1,n_wann
                 if ( n /= m) then
@@ -573,10 +437,53 @@ function odd_eval(gam,Ef,w,mat1,mat2,formula) result(x)
             end do
         end do
         x = x * eele * hbar / (2*pi)
+
     elseif (formula /= 0) then
-        stop 'wrong interband switch'
+        stop 'wrong intraband switch'
     endif
-        
+
+
+end function
+
+function boltzmann2_eval(Ef,w,mat1,T,formula) result(x)
+
+    real(dp), intent(in) :: Ef
+    real(dp), intent(in) :: w(:)
+    complex(dp), intent(in) :: mat1(:,:,:)
+    real(dp), intent(in) :: T
+    integer, intent(in) :: formula
+
+    real(dp) :: x(3,3,3)
+
+    integer :: i,j,k,n,n_wann
+    real(dp) :: f,kT
+
+    n_wann = size(w)
+
+    x = 0_dp
+
+    if (formula == 21) then
+
+        kT = kB * T
+        do n=1,n_wann
+            f = 1 / kT**2 *  2 * ( 1 + exp( (w(n) - Ef) / kT ) )**(-3) * exp(  2*(w(n) - Ef) / kT) - &
+                1 / kT**2 * ( 1 + exp( (w(n) - Ef) / kT ) )**(-2) * exp(  (w(n) - Ef) / kT) 
+            do i=1,3
+                do j=1,3
+                    do k=1,3
+                        x(i,j,k) = x(i,j,k) + mat1(n,n,i) * mat1(n,n,j) * mat1(n,n,k) * f
+                    end do
+                end do
+            end do
+        end do
+        !prefactors
+        x = eele**3 * ( hbar / 2 )**2 * x 
+        !units (so that the output is in 1/(Omega*V))
+        x = x / eV**2
+    elseif (formula /= 0) then
+        stop 'wrong formula switch'
+    endif
+
 end function
 
 

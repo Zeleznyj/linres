@@ -15,14 +15,13 @@ type input_type
     integer :: nk(3)
     real(dp), allocatable :: gam(:)
     real(dp), allocatable :: Ef(:)
-    integer :: n_even
-    integer, allocatable :: for_even(:)
-    integer :: n_odd
-    integer, allocatable :: for_odd(:)
+    integer :: n_fors
+    integer, allocatable :: formulas(:)
     real(dp) :: eps
     integer :: n_projs
     integer, allocatable :: atoms(:)
     integer :: n_op1
+    real(dp) :: T
 end type
 
 type projs_type
@@ -141,6 +140,8 @@ subroutine read_input(inp)
         inp%n_op1 = 3
     else if (inp%linres == 'she') then
         inp%n_op1 = 9
+    else if (inp%linres == 'cond2') then
+        inp%n_op1 = 9
     endif 
 
     call json%get('model',inp%model,found)
@@ -223,38 +224,21 @@ subroutine read_input(inp)
         endif
     endif
     
-    call json%get('formulas1',f1,found)
+    call json%get('formulas',f1,found)
     if (found) then
-        inp%n_even = 1
-        allocate(inp%for_even(1))
-        inp%for_even(1) = f1
+        inp%n_fors = 1
+        allocate(inp%formulas(1))
+        inp%formulas(1) = f1
     else
-        call json%get('formulas1',f1a,found)
+        call json%get('formulas',f1a,found)
         if (found) then
-            inp%n_even = size(f1a)
-            allocate(inp%for_even(size(f1a)))
-            inp%for_even = f1a
+            inp%n_fors = size(f1a)
+            allocate(inp%formulas(size(f1a)))
+            inp%formulas = f1a
         else
-            inp%n_even = 0
+            inp%n_fors = 0
         endif
     endif
-
-    call json%get('formulas2',f1,found)
-    if (found) then
-        inp%n_odd = 1
-        allocate(inp%for_odd(1))
-        inp%for_odd(1) = f1
-    else
-        call json%get('formulas2',f1a,found)
-        if (found) then
-            inp%n_odd = size(f1a)
-            allocate(inp%for_odd(size(f1a)))
-            inp%for_odd = f1a
-        else
-            inp%n_odd = 0
-        endif
-    end if
-
 
     call json%get('projections',inp%atoms,found)
     if (found) then
@@ -266,6 +250,9 @@ subroutine read_input(inp)
     call json%get('epsilon',inp%eps,found)
     if (.not. found) inp%eps = -1._dp
 
+    call json%get('temperature',inp%T,found)
+    if (.not. found) inp%T = -1._dp
+
 end subroutine
 
 subroutine test_input(inp,mode)
@@ -273,6 +260,7 @@ subroutine test_input(inp,mode)
     character(len=:), allocatable, intent(in), optional :: mode
     
     character(len=:), allocatable :: mode2
+    integer :: i
 
     if (.not. present(mode)) mode2 = 'linres'
 
@@ -280,8 +268,8 @@ subroutine test_input(inp,mode)
     if ( mode2 == 'linres' ) then
         if ( inp%linres == 'None' ) stop 'Calc must be defined.'
         !if (.not. any((/ 'cond','cisp','she'/) == inp%linres)) then
-        if (.not. any( [ character(len=4) ::  'cond','cisp','she' ] == inp%linres)) then
-            stop 'calc must be one of cond, cisp, she'
+        if (.not. any( [ character(len=5) ::  'cond','cond2','cisp','she' ] == inp%linres)) then
+            stop 'calc must be one of cond, cond2, cisp, she'
         endif
     endif
 
@@ -312,19 +300,38 @@ subroutine test_input(inp,mode)
 
     !formulas
     if (mode2 == 'linres' ) then
-        if ( inp%n_even == 0 .and. inp%n_odd == 0) stop 'You must specify at least one formula'
+        if ( inp%n_fors == 0) stop 'You must specify at least one formula'
     endif
 
-    !epsilon
+    !epsilon and T
     if (mode2 == 'linres' ) then
-        if ( any (inp%for_even == 1)) then
-            if ( inp%eps == -1._dp ) stop 'Epsilon must be specified if formula1 1 is used'
+        if ( any (inp%formulas == 1)) then
+            if ( inp%eps == -1._dp ) stop 'Epsilon must be specified if formula 1 is used'
+        endif
+        if ( any (inp%formulas == 21)) then
+            if ( inp%T == -1._dp ) stop 'T must be specified if formula 21 is used'
+        endif
+    endif
+
+    if (mode2 == 'linres' ) then
+        if (inp%linres == 'cond2') then
+            do i =1,inp%n_fors
+                if ( inp%formulas(i) /= 21 ) then
+                    stop 'only formula 21 can be used in the cond2 mode'
+                endif
+            enddo
+        else
+            if (any (inp%formulas == 21) ) then
+                stop 'formula 21 can only be used in the cond2 mode'
+            endif
         endif
     endif
 
     !projections
     if (mode2 == 'linres' ) then
-        if ( inp%n_projs > 0 .and. ( inp%linres == 'cond' .or. inp%linres == 'she') ) then
+        if ( inp%n_projs > 0 .and. ( inp%linres == 'cond' .or. &
+                                     inp%linres == 'she' .or. & 
+                                     inp%linres == 'cond2') ) then
             write(*,*) 'WARNING: Projections only allowed for cisp.'
             write(*,*) 'WARNING: setting n_projs = 0'
             inp%n_projs = 0

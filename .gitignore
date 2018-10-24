@@ -8,3 +8,4 @@
 .*.swn
 makefile_*
 tests/*
+wiki/*

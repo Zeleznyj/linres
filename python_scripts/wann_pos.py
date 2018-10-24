@@ -82,7 +82,7 @@ if print_pos:
             f.write('[',)
             for i in range(len(pos)):
                 if i != len(pos)-1:
-                    f.write(str(pos[i])+'\n')
+                    f.write(str(pos[i])+',\n')
                 else:
                     f.write(str(pos[i])+']')
 
@@ -192,7 +192,7 @@ if print_projs:
             f.write('[',)
             for i in range(len(projs)):
                 if i != len(projs)-1:
-                    f.write(str(projs[i][1:])+'\n')
+                    f.write(str(projs[i][1:])+',\n')
                 else:
                     f.write(str(projs[i][1:])+']')
 

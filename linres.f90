@@ -29,8 +29,9 @@ type(input_type) :: inp
 type(projs_type) :: projs
 integer, allocatable :: atoms(:)
 class(gen_model), allocatable :: model
+real(dp) :: Xcond2(3,3,3)
 
-character(len=100), parameter :: version = '0.4.0a1'
+character(len=100), parameter :: version = '0.4.1'
 times = 0_dp
 
 call mpi_init(ierr)
@@ -89,7 +90,7 @@ endif
 
 n_gam = size(inp%gam)
 nEf = size(inp%Ef)
-n_fors = inp%n_even + inp%n_odd
+n_fors = inp%n_fors
 n_projs = max(1,inp%n_projs)
 allocate(X(inp%n_op1,3,n_gam,nEf,n_fors))
 allocate(Xtot(inp%n_op1,3,n_gam,nEf,n_fors))
@@ -121,6 +122,9 @@ elseif (inp%linres == 'she' .or. inp%linres == 'she2') then
     !We also have to divide by 2pi^3 because thats missing in the k integral
     !then we have result in hbar/e/Omega/cm
     X = X * 10**8 /2 / (2*pi)**3
+elseif (inp%linres == 'cond2') then
+    !just need to include the 2pi^3 factor which is missing in the integral
+    X = X / (2*pi)**3 
 endif
 
 call mpi_reduce(X,Xtot,inp%n_op1*3*n_gam*nEf*n_fors,mpi_double_precision,mpi_sum,0,mpi_comm_world,ierr)
@@ -154,6 +158,8 @@ if (rank == 0) then
         write(*,*) 'Conductivity in units of 1/(Ohm*cm)'
     elseif (inp%linres == 'she' .or. inp%linres == 'she2') then
         write(*,*) 'SHE in units of hbar/e/Omega/cm'
+    elseif (inp%linres == 'cond2') then
+        write(*,*) 'Cond2 in units of 1/(Omega*V)'
     endif
 
     
@@ -173,13 +179,13 @@ if (rank == 0) then
                         write(*,*) 'Projection on atom', inp%atoms(n)
                     endif
                 endif
-                do m=1,inp%n_even
-                    write(*,*) 'Even part, formula: ', inp%for_even(m)
+                do m=1,inp%n_fors
+                    write(*,*) 'Formula: ', inp%formulas(m)
                     if (inp%linres == 'cond' .or. inp%linres == 'cisp') then
                         do i =1,3
                             write(*,*) (Xtot((n-1)*3+i,j,l,q,m),j=1,3)
                         end do
-                    else if (inp%linres == 'she' .or. inp%linres == 'she2') then
+                    else if (inp%linres == 'she') then
                         do i=1,3
                             write(*,*) 'spin_component', i
                             do j=1,3
@@ -187,22 +193,14 @@ if (rank == 0) then
                             end do
                             write(*,*)
                         end do
-                    end if
-                    write(*,*)
-                end do
-                do m=1,inp%n_odd
-                    write(*,*) 'Odd part, formula: ', inp%for_odd(m)
-                    if (inp%linres == 'cond' .or. inp%linres == 'cisp') then
-                        do i =1,3
-                            write(*,*) (Xtot((n-1)*3+i,j,l,q,m+inp%n_even),j=1,3)
-                        end do
-                    else if (inp%linres == 'she' .or. inp%linres == 'she2') then
+                    else if (inp%linres == 'cond2') then
+                        xcond2 = reshape(Xtot(:,:,l,q,m),[3,3,3])
                         do i=1,3
-                            write(*,*) 'spin_component', i
                             do j=1,3
-                                write(*,*) (Xtot((i-1)*3+j,o,l,q,m+inp%n_even),o=1,3)
-                            end do
-                            write(*,*)
+                                do o=1,3
+                                    write(*,*) i,j,o, Xcond2(i,j,o)
+                                enddo
+                            enddo
                         end do
                     end if
                     write(*,*)
@@ -221,8 +219,7 @@ if ( rank == 0 ) then
     write(*,*) 'nk:', inp%nk(:)
     write(*,*) 'gamma:', inp%gam(:)
     write(*,*) 'Ef:', inp%Ef(:)
-    write(*,*) 'Even formulas:', inp%for_even(:)
-    write(*,*) 'odd formulas:', inp%for_odd(:)
+    write(*,*) 'Formulas:', inp%formulas(:)
     write(*,*) 'Epsilon:', inp%eps
     if (inp%n_projs > 0) then
         write(*,*) 'Projections:', inp%atoms(:)

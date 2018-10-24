@@ -8,6 +8,7 @@ complex(dp), parameter :: ii = dcmplx(0_dp,1_dp)
 real(dp), parameter :: hbar = 6.582119514e-16_dp ![eVs] Reduced Planck's constants
 real(dp), parameter :: eele = 1.6021766208e-19_dp ![C] Elementary charge
 real(dp), parameter :: eV = 1.602176565e-19_dp !eV
+real(dp), parameter :: kB = 8.6173303e-5_dp ! [ev/K] Boltzmann constant
 
 !some parameters
 character(len=100), parameter :: input_file = 'input'
