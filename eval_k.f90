@@ -365,6 +365,8 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,eps) result(x)
     complex(dp), allocatable :: mat3(:,:)
     real(dp) :: t(5,2),tt
     integer, allocatable :: order(:)
+    real(dp) :: machine_eps
+
 
     t(1,1) = mpi_wtime()
     n_wann = size(w)
@@ -422,17 +424,22 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,eps) result(x)
         x = x * eele * hbar
 
     elseif (formula == 12) then
+        machine_eps = epsilon(machine_eps)
         do n=1,n_wann
             do m=1,n_wann
                 if ( n /= m) then
-                    f =  gam * (w(m)-w(n)) / ( ((Ef-w(n))**2 + gam**2) * ((Ef-w(m))**2 + gam**2) )
-                    f2 = 2 * gam / ( (w(n)-w(m)) * ((Ef-w(m))**2 + gam**2) )
-                    f3 = 2 / (w(n)-w(m))**2 * aimag(log((w(m)-Ef-ii*gam) / (w(n)-Ef-ii*gam)))
-                    do i=1,nmat1
-                        do j=1,nmat2
-                            x(i,j) = x(i,j) + aimag(mat1(n,m,i)*mat2(m,n,j)) * (f + f2 + f3) 
-                        end do
-                    end do 
+                    !if w(n) == w(m) then f+f2+f3 = 0 so we can skip this
+                    !otherwise this would result in NaNs
+                    if ( abs(w(n)-w(m)) / abs(w(n)+w(m)) > 10 * machine_eps ) then
+                        f =  gam * (w(m)-w(n)) / ( ((Ef-w(n))**2 + gam**2) * ((Ef-w(m))**2 + gam**2) )
+                        f2 = 2 * gam / ( (w(n)-w(m)) * ((Ef-w(m))**2 + gam**2) )
+                        f3 = 2 / (w(n)-w(m))**2 * aimag(log((w(m)-Ef-ii*gam) / (w(n)-Ef-ii*gam)))
+                        do i=1,nmat1
+                            do j=1,nmat2
+                                x(i,j) = x(i,j) + aimag(mat1(n,m,i)*mat2(m,n,j)) * (f + f2 + f3) 
+                            end do
+                        end do 
+                    endif
                 endif
             end do
         end do

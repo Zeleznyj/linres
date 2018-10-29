@@ -19,6 +19,7 @@ Examples:
         res.get_result((0.001,2,100**3))
 """
 import numpy as np
+import xarray as xr
 import itertools
 
 def read_result(dire='.',fil='linres_out'):
@@ -26,21 +27,229 @@ def read_result(dire='.',fil='linres_out'):
     with open(dire + '/' + fil) as f:
         lines = f.readlines()
 
-    for line in lines:
+    for i,line in enumerate(lines):
         if 'Version' in line:
             version = line.split(':')[1].strip()
+            if len(version.split('.')) != 3:
+                version = lines[i+1].strip()
+
 
     vs = version.split('.')
     for i,v in enumerate(vs):
         vs[i] = int(v)
     if version == '0.1.0':
         return result_0_1_0(dire,fil)
-    elif vs[0] == 0 and vs[1] >= 2:
-        return result(dire,fil)
+    elif vs[0] == 0 and vs[1] >= 2 and vs[1] <= 4 and vs[2] == 0:
+        return result_0_2_0(dire,fil)
     else:
-        print 'unknown version'
+        res = result(dire,fil)
+        return res.get_xarray()
 
 class result:
+    def __init__(self,dire='.',fil='linres_out'):
+        """
+        Reads the result.
+
+        Args:
+            dire(string): the directory where the result is located
+        """
+
+        self.dat = {}
+        self.pars = []
+        self.npars = 3
+
+        self.file = dire + '/' + fil
+
+        self.output = self.read_output()
+
+        self.full_output = self.read_full_output()
+
+        self.gams,self.fors,self.Efs = self.find_pars()
+
+        self.calc,self.nks = self.read_input()
+
+        if self.calc == 'cond' or self.calc == 'cisp':
+            self.rank = 2
+        elif self.calc == 'she' or self.calc == 'cond2':
+            self.rank = 3
+        else:
+            raise Exception('Unknown calc')
+
+        for i,gam in enumerate(self.gams):
+            for j,Ef in enumerate(self.Efs):
+                for k,f in enumerate(self.fors):
+                    X = self.read_tensor(self.calc,gam,Ef,k+1)
+                    self.add_tensor((i,j,k),X)
+
+    def add_tensor(self,pars,tensor):
+        if  (type(pars) != tuple) or (len(pars) != self.npars):
+            raise TypeError
+        self.dat[pars] = tensor
+        if pars in self.pars:
+            print 'Tensor for this pars is already present!'
+            print 'pars:', pars
+        else:
+            self.pars.append(pars)
+
+    def get_tensor(self,pars):
+        if pars in self.dat:
+            return self.dat[pars]
+        else:
+            if pars[0] in self.gams:
+                found_g = True
+            else:
+                found_g = False
+            if pars[1] in self.Efs:
+                found_Ef = True
+            else:
+                found_Ef = False
+            if pars[2] in self.fors:
+                found_for = True
+            else:
+                found_Ef = False
+        if found_g and found_Ef and found_for:
+            return self.dat[(self.gams.index(pars[0]),self.Efs.index(pars[1]),pars[2])]
+        else:
+            print 'wrong parameters'
+            raise KeyError
+
+    def read_output(self):
+
+        with open(self.file) as f:
+            lines = f.readlines()
+
+        for i in range(len(lines)):
+            if 'Unformatted output:' in lines[i]:
+                start = i+1
+
+        if len(lines[start].split()) == 4:
+            lines_new = []
+            odd = True
+            for i in range(start,len(lines)):
+                if odd:
+                    lines_new.append(lines[i].strip()+ '  ' + lines[i+1].strip())
+                    odd = False
+                else:
+                    odd = True
+        elif len(lines[start].split()) == 6:
+            lines_new = lines[start:-1]
+        else:
+            raise Exception('Wrong output format, unexpected number of items at unformatted output line.')
+
+        for i in range(len(lines_new)):
+            linc = lines_new[i].split()
+             
+            for j in [0,1,4]:
+                linc[j] = int(linc[j])
+            for j in [2,3,5]:
+                linc[j] = float(linc[j])
+
+            lines_new[i]=linc
+
+        return lines_new
+
+    def read_full_output(self):
+
+        with open(self.file) as f:
+            lines = f.readlines()
+
+        return lines
+
+    def read_input(self):
+
+        with open(self.file) as f:
+            lines = f.readlines()
+
+        for i in range(len(lines)):
+            if 'Input parameters:' in lines[i]:
+                start = i+1
+
+        for line in lines:
+            if 'Calculation' in line:
+                calc = line.split(':')[1].rstrip()
+            if 'nk:' in line:
+                nks = line.split(':')[1].split()
+                for nk in nks:
+                    nk = int(nk)
+
+        return calc,nks
+
+    def find_pars(self):
+
+        lines = self.output
+        lines_full = self.full_output
+
+        gams = []
+        fors = []
+        Efs = []
+
+        for i in range(len(lines)):
+            #I believe there should be no problems with rounding errors here
+            if lines[i][2] not in gams:
+                gams.append(lines[i][2])
+            if lines[i][3] not in Efs:
+                Efs.append(lines[i][3])
+
+        for i in range(len(lines_full)):
+            if 'Formulas:' in lines_full[i]:
+                fors = lines_full[i].split(':')[1].split()
+                for j,f in enumerate(fors):
+                    fors[j] = int(fors[j])
+
+        return gams,fors,Efs
+
+    def read_tensor(self,calc,gamma,Ef,nfor):
+
+        if self.rank == 2:
+            X = np.zeros((3,3))
+        elif self.rank == 3:
+            X = np.zeros((3,3,3))
+
+        lines = self.output
+        found = False
+        for i in range(len(lines)):
+            if abs(lines[i][2]-gamma) < 1e-10 and abs(lines[i][3]-Ef) < 1e-10 and lines[i][4] == nfor:
+                found = True
+                if self.rank == 2:
+                    X[lines[i][0]-1,lines[i][1]-1] = lines[i][5]
+                elif self.rank == 3:
+                    ind1 = (lines[i][0]-1) / 3
+                    ind2 = lines[i][0]-1 - ind1*3
+                    X[ind1,ind2,lines[i][1]-1] = lines[i][5]
+        if not found:
+            raise Exception('Tensor not found')
+
+        return X
+
+    def get_xarray(self):
+        if self.rank == 2:
+            ten_dim = (3,3)
+        elif self.rank == 3:
+            ten_dim = (3,3,3)
+        n_fors = len(self.fors)
+        n_gams = len(self.gams)
+        n_Efs = len(self.Efs)
+        dims = (n_fors,n_gams,n_Efs) + ten_dim
+        X = np.zeros(dims)
+        for i in range(n_gams):
+            for j in range(n_Efs):
+                for k in range(n_fors):
+                    if self.rank == 2:
+                        X[k,i,j,:,:] = self.get_tensor((i,j,k))
+                    elif self.rank == 3:
+                        X[k,i,j,:,:,:] = self.get_tensor((i,j,k))
+
+        ranges = [range(3)]*self.rank
+        coords = [self.fors,self.gams,self.Efs] + ranges
+        if self.rank == 2:
+            dims = ['dim1','dim2']
+        elif self.rank == 3:
+            dims = ['dim1','dim2','dim3']
+        dims_all = ['formula','Gamma','Ef'] + dims
+        out = xr.DataArray(X,coords=coords,dims=dims_all)
+        return out
+
+class result_0_2_0:
     def __init__(self,dire='.',fil='linres_out'):
         """
         Reads the result.
@@ -133,7 +342,7 @@ class result:
         for line in lines:
             if 'Calculation' in line:
                 calc = line.split(':')[1].rstrip()
-            if 'nk' in line:
+            if 'nk:' in line:
                 nks = line.split(':')[1].split()
                 for nk in nks:
                     nk = int(nk)

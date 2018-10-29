@@ -31,7 +31,7 @@ integer, allocatable :: atoms(:)
 class(gen_model), allocatable :: model
 real(dp) :: Xcond2(3,3,3)
 
-character(len=100), parameter :: version = '0.4.1'
+character(len=10), parameter :: version = '0.4.2'
 times = 0_dp
 
 call mpi_init(ierr)
