@@ -24,14 +24,13 @@ integer :: nktot, n_fors
 integer :: n_gam, n_projs, nEf
 real(dp) :: latt_vecs(3,3)
 real(dp) :: vol
-integer :: u
 type(input_type) :: inp
 type(projs_type) :: projs
 integer, allocatable :: atoms(:)
 class(gen_model), allocatable :: model
 real(dp) :: Xcond2(3,3,3)
 
-character(len=10), parameter :: version = '0.4.2'
+character(len=10), parameter :: version = '0.4.3'
 times = 0_dp
 
 call mpi_init(ierr)

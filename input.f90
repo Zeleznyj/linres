@@ -50,7 +50,7 @@ function parse_input() result(json)
     character(len=32) :: filename
     logical :: found
 
-    integer :: n,u,i
+    integer :: i
 
     found = .false.
     do i=1,command_argument_count()
@@ -116,7 +116,7 @@ subroutine read_input(inp)
     type(input_type), intent(out) :: inp
 
     type(json_file) :: json
-    logical :: found,found2,found3
+    logical :: found
     integer, allocatable :: nk(:)
     integer :: nk2,n_gammas,i
     real(dp) :: gamma_min,gamma_max
@@ -125,24 +125,12 @@ subroutine read_input(inp)
     real(dp), allocatable :: Efs(:)
     integer ::  f1
     integer, allocatable :: f1a(:)
-    real(dp), allocatable :: latt_vecs1(:),latt_vecs2(:),latt_vecs3(:)
-
-    character(len=:), allocatable :: file_string
 
     json = parse_input()
 
     call json%get('calc',inp%linres,found)
     if (.not. found) inp%linres = 'None'
 
-    if (inp%linres == 'cisp') then
-        inp%n_op1 = max(1,inp%n_projs)*3
-    else if (inp%linres == 'cond') then
-        inp%n_op1 = 3
-    else if (inp%linres == 'she') then
-        inp%n_op1 = 9
-    else if (inp%linres == 'cond2') then
-        inp%n_op1 = 9
-    endif 
 
     call json%get('model',inp%model,found)
     if (.not. found) inp%model = 'None'
@@ -246,6 +234,16 @@ subroutine read_input(inp)
     else
         inp%n_projs = 0
     endif
+
+    if (inp%linres == 'cisp') then
+        inp%n_op1 = max(1,inp%n_projs)*3
+    else if (inp%linres == 'cond') then
+        inp%n_op1 = 3
+    else if (inp%linres == 'she') then
+        inp%n_op1 = 9
+    else if (inp%linres == 'cond2') then
+        inp%n_op1 = 9
+    endif 
 
     call json%get('epsilon',inp%eps,found)
     if (.not. found) inp%eps = -1._dp
@@ -355,10 +353,8 @@ subroutine read_projs(projs)
 
     integer :: i
     integer :: max_norb
-    integer :: u
 
     type(json_file) :: json
-    character(len=:), allocatable :: file_string
     type(json_core) :: core
     integer :: var_type
     logical :: found
@@ -395,7 +391,6 @@ subroutine read_bands_input(band_inp)
     type(bands_input_type), intent(out) :: band_inp
 
     type(json_file) :: json
-    character(len=:), allocatable :: file_string
     character(len=:), allocatable :: variable_path
     logical :: found,is_matrix
 
@@ -423,15 +418,9 @@ subroutine read_structure(latt_vecs)
 
     real(dp), allocatable :: latt_vecs_alloc(:,:)
     type(json_file) :: json
-    type(json_value),pointer :: latt_vecs_p, child
-    type(json_core) :: core
-    real(dp), allocatable :: latt_vecs_vec(:)
-    real(dp), allocatable :: vec(:)
     real(dp) :: latt_scale
     logical :: found, is_matrix
-    integer :: i,rows,cols
-    real(dp) :: test
-    character(len=:), allocatable :: file_string
+    integer :: rows,cols
     character(len=:), allocatable :: variable_path
 
     json = parse_input()

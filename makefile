@@ -8,7 +8,7 @@ objects = constants.o input.o generic_model.o wann_model.o tb_model.o eval_k.o k
 
 DEBUG ?= 0
 ifeq ($(DEBUG),1)
-    opt = -warn all -check all -traceback
+    opt = -warn all -check all -traceback -g -debug extended  -check bounds -fp-stack-check -gen-interfaces -warn interfaces
 else
     opt = -O3
 endif

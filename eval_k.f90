@@ -363,8 +363,7 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,eps) result(x)
     real(dp) :: f,f2,f3
     complex(dp), allocatable :: vec1(:),vec2(:),vec3(:),vec4(:)
     complex(dp), allocatable :: mat3(:,:)
-    real(dp) :: t(5,2),tt
-    integer, allocatable :: order(:)
+    real(dp) :: t(5,2)
     real(dp) :: machine_eps
 
 

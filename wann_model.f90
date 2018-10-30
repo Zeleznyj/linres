@@ -88,12 +88,10 @@ subroutine read_wann_input(self)
     class(wann_model) :: self
     
     type(json_file) :: json
-    character(len=:), allocatable :: file_string
     logical :: found,found2
     character(len=:), allocatable :: variable_path
     real(dp) :: rot_angle_t
     real(dp), allocatable :: rot_axis_t(:)
-    integer :: i
 
     json = parse_input()
 
@@ -249,19 +247,8 @@ subroutine init(self)
 
     class(wann_model) :: self
 
-    integer :: u,k
-    integer :: i
-    integer :: nl
-    integer :: stat
     integer :: n_wann
-    integer :: r(3),r_curr(3)
-    integer :: r_i
-    integer :: orb1,orb2
-    real(dp) :: val(2),rot_angle_t
-    integer :: ux
     integer :: rank,ierr
-    logical :: ex
-    character(len=105) :: Hr_file
 
     self%projs_defined = .false.
 
@@ -755,9 +742,9 @@ subroutine create_smat(self,k,smat,atom)
     integer, optional, intent(in) :: atom
 
     type(projs_type) :: projs
-    integer :: i,j,ri,orb,n_wann,u,n,m,atom_index,n_proj,n_orb,m_orb
+    integer :: i,orb,n_wann,n,m,atom_index,n_orb,m_orb
     real(dp) :: latt_vecs(3,3) !lattice vectors
-    real(dp) :: r(3),rh(3)
+    real(dp) :: r(3)
     complex(dp), allocatable :: exps_vec(:)
     complex(dp), allocatable  :: smat_t(:,:,:),srot(:,:), I_mat(:,:)
 
@@ -780,9 +767,9 @@ subroutine create_smat(self,k,smat,atom)
     end if
     
     if (.not. allocated(self%smat_is_calculated)) then
-        allocate(self%smat_is_calculated(0:0))
-        self%smat_is_calculated(0) = .false.
-        allocate(self%smat_calc(self%n_orb,self%n_orb,3,0:0))
+        allocate(self%smat_is_calculated(0:projs%n_atoms))
+        self%smat_is_calculated = .false.
+        allocate(self%smat_calc(self%n_orb,self%n_orb,3,0:projs%n_atoms))
         self%smat_calc(:,:,:,:) = 0_dp
     end if
 
@@ -951,6 +938,7 @@ subroutine create_smat(self,k,smat,atom)
         end if
 
     end if
+
 
 end subroutine
 

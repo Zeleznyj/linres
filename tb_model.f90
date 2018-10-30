@@ -54,7 +54,6 @@ subroutine init(self)
     real(dp) :: r(3)
     integer :: orb1,orb2
     real(dp) :: val(2)
-    logical :: ex
 
     open(newunit=u, file='tb_hr.dat', status='old')
 
