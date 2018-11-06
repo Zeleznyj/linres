@@ -119,7 +119,7 @@ subroutine read_input(inp)
     logical :: found
     integer, allocatable :: nk(:)
     integer :: nk2,n_gammas,i
-    real(dp) :: gamma_min,gamma_max
+    real(dp) :: gamma_min,gamma_max,gam
     integer :: nEf
     real(dp) :: de,Ef
     real(dp), allocatable :: Efs(:)
@@ -128,18 +128,18 @@ subroutine read_input(inp)
 
     json = parse_input()
 
-    call json%get('calc',inp%linres,found)
+    call json%get('calculation.calc',inp%linres,found)
     if (.not. found) inp%linres = 'None'
 
 
-    call json%get('model',inp%model,found)
+    call json%get('model.model_type',inp%model,found)
     if (.not. found) inp%model = 'None'
 
     !read the k-points
     !can take either nk, [nk] or [nk,nk,nk] as input
-    call json%get('nk',nk,found)
+    call json%get('calculation.nk',nk,found)
     if (.not. found) then
-        call json%get('nk',nk2,found)
+        call json%get('calculation.nk',nk2,found)
         if (.not. found) nk2 = -1
         allocate(nk(1))
         nk = nk2
@@ -153,12 +153,12 @@ subroutine read_input(inp)
     endif
     
     !read gammas
-    call json%get('gammas.min',gamma_min,found)
+    call json%get('calculation.gammas.min',gamma_min,found)
     if (found) then
-        call json%get('gammas.max',gamma_max,found)
+        call json%get('calculation.gammas.max',gamma_max,found)
         if (.not. found) stop 'When gammas.min is present gammas.max must be present too.'
 
-        call json%get('gammas.n',n_gammas,found)
+        call json%get('calculation.gammas.n',n_gammas,found)
         if (.not. found) stop 'When gammas.min is present n_gammas must be present too.'
 
         if (gamma_min < 0._dp .or. gamma_max < 0._dp) then
@@ -175,26 +175,32 @@ subroutine read_input(inp)
             end do
         endif
     else
-        call json%get('gammas',inp%gam,found)
+        call json%get('calculation.gammas',gam,found)
+        if (found) then
+            allocate(inp%gam(1))
+            inp%gam = gam
+        else
+            call json%get('calculation.gammas',inp%gam,found)
+        endif
     endif
 
     !Fermi level
-    call json%get('fermi',Ef,found)
+    call json%get('calculation.fermi',Ef,found)
     if (found) then
         allocate(inp%Ef(1))
         inp%Ef(1) = Ef
     else
-        call json%get('fermi',Efs,found)
+        call json%get('calculation.fermi',Efs,found)
         if (found) then
             allocate(inp%Ef(size(Efs)))
             inp%Ef = Efs
         else
-            call json%get('fermi.n',nEf,found)
+            call json%get('calculation.fermi.n',nEf,found)
             if (found) then
-                call json%get('fermi.Ef',Ef,found)
+                call json%get('calculation.fermi.Ef',Ef,found)
                 if (.not. found) stop ' If fermi.n is defined then fermi.Ef &
                         must be specified'
-                call json%get('fermi.dE',dE,found)
+                call json%get('calculation.fermi.dE',dE,found)
                 if (.not. found) stop ' if Fermi level is not provided as a list of values then fermi.dE &
                         must be specified'
                 if ( mod(nEf,2) == 0 ) then
@@ -212,13 +218,13 @@ subroutine read_input(inp)
         endif
     endif
     
-    call json%get('formulas',f1,found)
+    call json%get('calculation.formulas',f1,found)
     if (found) then
         inp%n_fors = 1
         allocate(inp%formulas(1))
         inp%formulas(1) = f1
     else
-        call json%get('formulas',f1a,found)
+        call json%get('calculation.formulas',f1a,found)
         if (found) then
             inp%n_fors = size(f1a)
             allocate(inp%formulas(size(f1a)))
@@ -228,7 +234,7 @@ subroutine read_input(inp)
         endif
     endif
 
-    call json%get('projections',inp%atoms,found)
+    call json%get('calculation.projections',inp%atoms,found)
     if (found) then
         inp%n_projs = size(inp%atoms)
     else
@@ -245,10 +251,10 @@ subroutine read_input(inp)
         inp%n_op1 = 9
     endif 
 
-    call json%get('epsilon',inp%eps,found)
+    call json%get('calculation.epsilon',inp%eps,found)
     if (.not. found) inp%eps = -1._dp
 
-    call json%get('temperature',inp%T,found)
+    call json%get('calculation.temperature',inp%T,found)
     if (.not. found) inp%T = -1._dp
 
 end subroutine
@@ -363,10 +369,10 @@ subroutine read_projs(projs)
 
     json = parse_input()
 
-    call json%info('def_projections',found,var_type,projs%n_atoms)
+    call json%info('model.def_projections',found,var_type,projs%n_atoms)
     if (.not. found) stop 'def_projections not found'
 
-    call json%get('def_projections',projs_p)
+    call json%get('model.def_projections',projs_p)
 
     allocate(projs%n_orbs(projs%n_atoms))
     do i=1,projs%n_atoms
@@ -425,16 +431,16 @@ subroutine read_structure(latt_vecs)
 
     json = parse_input()
 
-    call json%matrix_info('lattice_vectors',is_matrix,n_sets=rows,set_size=cols)
+    call json%matrix_info('model.lattice_vectors',is_matrix,n_sets=rows,set_size=cols)
     if (.not. is_matrix) stop 'wrong lattice_vectors input'
     if (rows /= 3 .or. cols /= 3) stop 'wrong lattice_vectors input'
 
-    variable_path = 'lattice_vectors'
+    variable_path = 'model.lattice_vectors'
     call json_get_matrix(json,variable_path,latt_vecs_alloc,is_matrix,trans=.true.)
 
     latt_vecs = latt_vecs_alloc
 
-    call json%get('lattice_scale',latt_scale,found)
+    call json%get('model.lattice_scale',latt_scale,found)
     if (found) latt_vecs = latt_scale * latt_vecs
     
 end subroutine

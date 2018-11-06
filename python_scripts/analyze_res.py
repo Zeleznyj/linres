@@ -64,7 +64,14 @@ class result:
 
         self.full_output = self.read_full_output()
 
-        self.gams,self.fors,self.Efs = self.find_pars()
+        self.gams,self.fors,self.Efs,self.projs = self.find_pars()
+        
+        if len(self.projs) > 0:
+            self.projections = True
+            self.npars = 4
+        else:
+            self.projections = False
+            self.nparts = 3
 
         self.calc,self.nks = self.read_input()
 
@@ -78,8 +85,13 @@ class result:
         for i,gam in enumerate(self.gams):
             for j,Ef in enumerate(self.Efs):
                 for k,f in enumerate(self.fors):
-                    X = self.read_tensor(self.calc,gam,Ef,k+1)
-                    self.add_tensor((i,j,k),X)
+                    if self.projections:
+                        for l in range(len(self.projs)):
+                            X = self.read_tensor(gam,Ef,k+1,l+1)
+                            self.add_tensor((i,j,k,l),X)
+                    else:
+                        X = self.read_tensor(gam,Ef,k+1)
+                        self.add_tensor((i,j,k),X)
 
     def add_tensor(self,pars,tensor):
         if  (type(pars) != tuple) or (len(pars) != self.npars):
@@ -180,7 +192,6 @@ class result:
         lines_full = self.full_output
 
         gams = []
-        fors = []
         Efs = []
 
         for i in range(len(lines)):
@@ -190,20 +201,32 @@ class result:
             if lines[i][3] not in Efs:
                 Efs.append(lines[i][3])
 
+        projections = False
         for i in range(len(lines_full)):
             if 'Formulas:' in lines_full[i]:
                 fors = lines_full[i].split(':')[1].split()
                 for j,f in enumerate(fors):
                     fors[j] = int(fors[j])
+            if 'Projections:' in lines_full[i]:
+                projections = True
+                projs = lines_full[i].split(':')[1].split()
+                for j,proj in enumerate(projs):
+                    projs[j] = int(proj)
 
-        return gams,fors,Efs
+        if not projections:
+            projs = []
 
-    def read_tensor(self,calc,gamma,Ef,nfor):
+        return gams,fors,Efs,projs
+
+    def read_tensor(self,gamma,Ef,nfor,proj=None):
 
         if self.rank == 2:
             X = np.zeros((3,3))
         elif self.rank == 3:
             X = np.zeros((3,3,3))
+
+        if proj is not None and self.calc != 'cisp':
+            raise Exception('Projections only allowed for cisp')
 
         lines = self.output
         found = False
@@ -211,7 +234,11 @@ class result:
             if abs(lines[i][2]-gamma) < 1e-10 and abs(lines[i][3]-Ef) < 1e-10 and lines[i][4] == nfor:
                 found = True
                 if self.rank == 2:
-                    X[lines[i][0]-1,lines[i][1]-1] = lines[i][5]
+                    if proj is not None:
+                        if (lines[i][0]-1)/3 == proj-1:
+                            X[lines[i][0]-(proj-1)*3-1,lines[i][1]-1] = lines[i][5]
+                    else:
+                        X[lines[i][0]-1,lines[i][1]-1] = lines[i][5]
                 elif self.rank == 3:
                     ind1 = (lines[i][0]-1) / 3
                     ind2 = lines[i][0]-1 - ind1*3
@@ -229,23 +256,40 @@ class result:
         n_fors = len(self.fors)
         n_gams = len(self.gams)
         n_Efs = len(self.Efs)
-        dims = (n_fors,n_gams,n_Efs) + ten_dim
+        n_projs = len(self.projs)
+        if self.projections:
+            dims = (n_fors,n_gams,n_Efs,n_projs) + ten_dim
+        else:
+            dims = (n_fors,n_gams,n_Efs) + ten_dim
         X = np.zeros(dims)
         for i in range(n_gams):
             for j in range(n_Efs):
                 for k in range(n_fors):
-                    if self.rank == 2:
-                        X[k,i,j,:,:] = self.get_tensor((i,j,k))
-                    elif self.rank == 3:
-                        X[k,i,j,:,:,:] = self.get_tensor((i,j,k))
+                    if self.projections:
+                        for l in range(n_projs):
+                            if self.rank == 2:
+                                X[k,i,j,l,:,:] = self.get_tensor((i,j,k,l))
+                            elif self.rank == 3:
+                                X[k,i,j,l:,:,:] = self.get_tensor((i,j,k))
+                    else:
+                        if self.rank == 2:
+                            X[k,i,j,:,:] = self.get_tensor((i,j,k))
+                        elif self.rank == 3:
+                            X[k,i,j,:,:,:] = self.get_tensor((i,j,k))
 
         ranges = [range(3)]*self.rank
-        coords = [self.fors,self.gams,self.Efs] + ranges
+        if self.projections:
+            coords = [self.fors,self.gams,self.Efs,self.projs] + ranges
+        else:
+            coords = [self.fors,self.gams,self.Efs] + ranges
         if self.rank == 2:
             dims = ['dim1','dim2']
         elif self.rank == 3:
             dims = ['dim1','dim2','dim3']
-        dims_all = ['formula','Gamma','Ef'] + dims
+        if self.projections:
+            dims_all = ['formula','Gamma','Ef','Projections'] + dims
+        else:
+            dims_all = ['formula','Gamma','Ef'] + dims
         out = xr.DataArray(X,coords=coords,dims=dims_all)
         return out
 

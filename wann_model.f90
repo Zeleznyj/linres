@@ -95,12 +95,12 @@ subroutine read_wann_input(self)
 
     json = parse_input()
 
-    call json%get('wann.prefix',self%wann_prefix,found)
-    if (.not. found) stop 'wann.prefix missing'
+    call json%get('model.wann.prefix',self%wann_prefix,found)
+    if (.not. found) stop 'model.wann.prefix missing'
 
-    call json%get('wann.f_type',self%f_type,found)
+    call json%get('model.wann.f_type',self%f_type,found)
     if (.not. found) then
-        stop 'wannier.f_type not present in the input file'
+        stop 'model.wannier.f_type not present in the input file'
     endif
     if (self%f_type < 0) then
         self%use_x = .true.
@@ -108,27 +108,27 @@ subroutine read_wann_input(self)
         self%use_x = .false.
     end if
 
-    call json%get('wann.s_type',self%s_type,found)
+    call json%get('model.wann.s_type',self%s_type,found)
     if (.not. found) then
-        stop 'wannier.s_type not present in the input file'
+        stop 'model.wannier.s_type not present in the input file'
     endif
 
     if ( self%f_type > 0) then
-        variable_path = 'wann.centers'
+        variable_path = 'model.wann.centers'
         call json_get_matrix(json,variable_path,self%pos,found,trans=.true.)
-        if (.not. found) stop 'wann.centers are missing or incorrect format'
-        if (size(self%pos,1) /= 3) stop 'wrong dimension of the wann.centers'
+        if (.not. found) stop 'model.wann.centers are missing or incorrect format'
+        if (size(self%pos,1) /= 3) stop 'wrong dimension of the model.wann.centers'
     endif
 
-    call json%get('wann.s_rot_angle',rot_angle_t,found)
-    call json%get('wann.s_rot_axis',rot_axis_t,found2)
+    call json%get('model.wann.s_rot_angle',rot_angle_t,found)
+    call json%get('model.wann.s_rot_axis',rot_axis_t,found2)
     if ( (found .and. (.not. found2) ) .or. (found2 .and. (.not. found)) ) then
-        stop 'When wannier.s_rot_angle is pressent then also s_rot_axis must be present and vice versa'
+        stop 'When model.wannier.s_rot_angle is pressent then also s_rot_axis must be present and vice versa'
     endif
     if (found) then
         self%s_rot_angle = pi * rot_angle_t
         if (size(rot_axis_t) /= 3) then
-            stop 'wrong wannier.s_rot_axis dimension'
+            stop 'wrong model.wannier.s_rot_axis dimension'
         endif
         self%s_rot_axis = rot_axis_t
     endif
@@ -190,7 +190,7 @@ subroutine read_wann_ham(self)
             r_curr = r
         endif
 
-        self%Hr(r_i,orb1,orb2) = cmplx(val(1),val(2))
+        self%Hr(r_i,orb1,orb2) = dcmplx(val(1),val(2))
 
     end do
 
@@ -330,7 +330,8 @@ subroutine create_Hk(self,k,Hk)
         r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3) 
         !the conjugate is here becase dotc also contains a conjg and we dont want that
         !has to be divided by r_deg, don't really know why
-        exps_vec(i) = conjg(exp(ii*dot_product(r,k)) / self%r_deg(i))
+        !exps_vec(i) = conjg(exp(ii*dot_product(r,k)) / self%r_deg(i))
+        exps_vec(i) = dconjg(exp(ii*dot(r,k)) / self%r_deg(i))
     end do
 
     !only the lower diagonal part is calculated
@@ -338,7 +339,7 @@ subroutine create_Hk(self,k,Hk)
         do n=m, n_wann
             
             if (self%f_type == 1) then
-                Hk(n,m) = exp(ii*dot_product(k,self%pos(:,m) - self%pos(:,n))) * dotc(exps_vec,self%Hr(:,n,m))
+                Hk(n,m) = exp(ii*dot(k,self%pos(:,m) - self%pos(:,n))) * dotc(exps_vec,self%Hr(:,n,m))
             else 
                 Hk(n,m) =  dotc(exps_vec,self%Hr(:,n,m))
             end if
@@ -396,7 +397,7 @@ subroutine create_vk(self,k,vk,ind)
         allocate(exps_vec(n_r))
         do i = 1,n_r
             r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3)
-            exps_vec(i) = conjg(exp(ii*dot_product(r,k))  / self%r_deg(i))
+            exps_vec(i) = dconjg(exp(ii*dot(r,k))  / self%r_deg(i))
         end do
         do j=1,3
             if (present(ind)) then !if ind is present and j/=ind skip to the next cycle
@@ -410,7 +411,7 @@ subroutine create_vk(self,k,vk,ind)
             !use the fact the vk must be Hermitian to find the lower part
             do m=2,n_wann
                 do n=1,m-1
-                    vk(n,m,j) = conjg(vk(m,n,j)) 
+                    vk(n,m,j) = dconjg(vk(m,n,j)) 
                 end do
             end do
         end do
@@ -427,7 +428,7 @@ subroutine create_vk(self,k,vk,ind)
                 endif
                 do i = 1,n_r
                     r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3)
-                    exps_vec(i) = conjg(exp(ii*dot_product(r,k)) * ii * r(j) / self%r_deg(i))
+                    exps_vec(i) = dconjg(exp(ii*dot(r,k)) * ii * r(j) / self%r_deg(i))
                 end do
                 do m=1,n_wann
                     do n=m, n_wann
@@ -438,7 +439,7 @@ subroutine create_vk(self,k,vk,ind)
                 !use the fact the vk must be Hermitian to find the lower part
                 do m=2,n_wann
                     do n=1,m-1
-                        vk(n,m,j) = conjg(vk(m,n,j)) 
+                        vk(n,m,j) = dconjg(vk(m,n,j)) 
                     end do
                 end do
             end do
@@ -453,21 +454,21 @@ subroutine create_vk(self,k,vk,ind)
                 endif
                 do i = 1,n_r
                     r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3)
-                    exps_vec(i) = conjg(exp(ii*dot_product(r,k)) * ii * r(j) / self%r_deg(i))
-                    exps_vec2(i) = conjg(exp(ii*dot_product(r,k)) / self%r_deg(i))
+                    exps_vec(i) = dconjg(exp(ii*dot(r,k)) * ii * r(j) / self%r_deg(i))
+                    exps_vec2(i) = dconjg(exp(ii*dot(r,k)) / self%r_deg(i))
                 end do
                 do m=1,n_wann
                     do n=m, n_wann
                         rh = ( self%pos(:,m)-self%pos(:,n) )
-                        vk(n,m,j) = dotc(exps_vec,self%Hr(:,n,m)) * exp(ii*dot_product(k,rh)) + &
-                            dotc(exps_vec2,self%Hr(:,n,m)) * exp(ii*dot_product(k,rh)) * ii * rh(j)
+                        vk(n,m,j) = dotc(exps_vec,self%Hr(:,n,m)) * exp(ii*dot(k,rh)) + &
+                            dotc(exps_vec2,self%Hr(:,n,m)) * exp(ii*dot(k,rh)) * ii * rh(j)
                     end do
                 end do
 
                 !use the fact the vk must be Hermitian to find the lower part
                 do m=2,n_wann
                     do n=1,m-1
-                        vk(n,m,j) = conjg(vk(m,n,j)) 
+                        vk(n,m,j) = dconjg(vk(m,n,j)) 
                     end do
                 end do
             end do
@@ -482,8 +483,8 @@ subroutine create_vk(self,k,vk,ind)
                 endif
                 do i = 1,n_r
                     r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3)
-                    exps_vec(i) = conjg(exp(ii*dot_product(r,k)) * ii * r(j) / self%r_deg(i))
-                    exps_vec2(i) = conjg(exp(ii*dot_product(r,k)) / self%r_deg(i))
+                    exps_vec(i) = dconjg(exp(ii*dot(r,k)) * ii * r(j) / self%r_deg(i))
+                    exps_vec2(i) = dconjg(exp(ii*dot(r,k)) / self%r_deg(i))
                 end do
                 do m=1,n_wann
                     do n=m, n_wann
@@ -496,7 +497,7 @@ subroutine create_vk(self,k,vk,ind)
                 !use the fact the vk must be Hermitian to find the lower part
                 do m=2,n_wann
                     do n=1,m-1
-                        vk(n,m,j) = conjg(vk(m,n,j)) 
+                        vk(n,m,j) = dconjg(vk(m,n,j)) 
                     end do
                 end do
             end do

@@ -74,7 +74,7 @@ subroutine init(self)
         self%rhos(:,i) = r(:)
         self%orbs(1,i) = orb1
         self%orbs(2,i) = orb2
-        self%Hr(i) = cmplx(val(1),val(2))
+        self%Hr(i) = dcmplx(val(1),val(2))
     end do
 
     close(u)

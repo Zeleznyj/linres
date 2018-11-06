@@ -412,7 +412,7 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,eps) result(x)
                         f =  (-( w(n) - w(m) ) ** 2.D0 + gam ** 2.D0 ) / ( ( ( w(n) - w(m) ) ** 2.D0 + gam ** 2.D0 ) ** 2.D0 )
                         do i=1,nmat1
                             do j=1,nmat2
-                                x(i,j) = x(i,j) + aimag(mat1(n,m,i)*mat2(m,n,j)) * f 
+                                x(i,j) = x(i,j) + dimag(mat1(n,m,i)*mat2(m,n,j)) * f 
                             end do
                         end do
                     end if
@@ -429,13 +429,13 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,eps) result(x)
                 if ( n /= m) then
                     !if w(n) == w(m) then f+f2+f3 = 0 so we can skip this
                     !otherwise this would result in NaNs
-                    if ( abs(w(n)-w(m)) / abs(w(n)+w(m)) > 10 * machine_eps ) then
+                    if ( abs(w(n)-w(m)) / abs(w(n)+w(m)) > 1000 * machine_eps ) then
                         f =  gam * (w(m)-w(n)) / ( ((Ef-w(n))**2 + gam**2) * ((Ef-w(m))**2 + gam**2) )
                         f2 = 2 * gam / ( (w(n)-w(m)) * ((Ef-w(m))**2 + gam**2) )
-                        f3 = 2 / (w(n)-w(m))**2 * aimag(log((w(m)-Ef-ii*gam) / (w(n)-Ef-ii*gam)))
+                        f3 = 2 / (w(n)-w(m))**2 * dimag(log((w(m)-Ef-ii*gam) / (w(n)-Ef-ii*gam)))
                         do i=1,nmat1
                             do j=1,nmat2
-                                x(i,j) = x(i,j) + aimag(mat1(n,m,i)*mat2(m,n,j)) * (f + f2 + f3) 
+                                x(i,j) = x(i,j) - dimag(mat1(n,m,i)*mat2(m,n,j)) * (f + f2 + f3) 
                             end do
                         end do 
                     endif
