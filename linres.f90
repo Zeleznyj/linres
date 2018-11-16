@@ -12,6 +12,7 @@ use k_integrate, only: cross_product,integrate_sum_1uc_para
 use generic_model
 use wann_model_mod
 use tb_model_mod
+use fplo_model_mod
 implicit none
 
 integer :: i,j,l,m,n,o,q
@@ -30,7 +31,7 @@ integer, allocatable :: atoms(:)
 class(gen_model), allocatable :: model
 real(dp) :: Xcond2(3,3,3)
 
-character(len=10), parameter :: version = '0.4.6'
+character(len=10), parameter :: version = '0.4.7'
 times = 0_dp
 
 call mpi_init(ierr)
@@ -57,8 +58,10 @@ call test_input(inp)
 !we initialize the model chosen in the input
 if (inp%model == 'wann') then
     allocate(wann_model::model)
-else if (inp%model == 'tb') then
+elseif (inp%model == 'tb') then
     allocate(tb_model::model)
+elseif (inp%model == 'fplo') then
+    allocate(fplo_model::model)
 else
     stop 'wrong model type in input'
 endif
@@ -71,11 +74,7 @@ endif
 !if there are projections read them
 if (inp%n_projs > 0) then
     call read_projs(projs)
-    if (inp%model == 'wann') then
-        call model%def_projs(projs)
-    else if (inp%model == 'tb') then
-        call model%def_projs(projs)
-    endif
+    call model%def_projs(projs)
 endif
 
 nktot = inp%nk(1)*inp%nk(2)*inp%nk(3)

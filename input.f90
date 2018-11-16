@@ -280,8 +280,8 @@ subroutine test_input(inp,mode)
     !model
     if (mode2 == 'linres' ) then
         if ( inp%model == 'None' ) stop 'Model must be defined.'
-        if (.not. any( [ character(len=4) ::  'tb','wann' ] == inp%model)) then
-            stop 'model must be one of wann,tb'
+        if (.not. any( [ character(len=4) ::  'tb','wann','fplo' ] == inp%model)) then
+            stop 'model must be one of wann,tb,fplo'
         endif
     endif
 
@@ -428,6 +428,7 @@ subroutine read_structure(latt_vecs)
     logical :: found, is_matrix
     integer :: rows,cols
     character(len=:), allocatable :: variable_path
+    character(len=:), allocatable :: latt_unit
 
     json = parse_input()
 
@@ -443,6 +444,14 @@ subroutine read_structure(latt_vecs)
     call json%get('model.lattice_scale',latt_scale,found)
     if (found) latt_vecs = latt_scale * latt_vecs
     
+    call json%get('model.lattice_unit',latt_unit,found)
+    if (found) then
+        if (latt_unit == 'a.u.') then
+            latt_vecs = latt_vecs * bohr
+        elseif (latt_unit /= 'ang') then
+            stop 'Unrecognized latt_unit, only "a.u." and "ang" allowed' 
+        endif
+    endif
 end subroutine
 
 end module
