@@ -22,6 +22,7 @@ type, extends (gen_model) :: fplo_model
     complex(dp), allocatable :: Hr(:)
     complex(dp), allocatable :: H_rhos(:,:)
     complex(dp), allocatable :: exp_tot(:)
+    real(dp) :: exp_tot_k(3)
     integer, allocatable :: len_orb(:)
     type(projs_type) :: projs
     logical :: projs_defined
@@ -32,6 +33,7 @@ type, extends (gen_model) :: fplo_model
         procedure :: create_Hk
         procedure :: create_vk
         procedure :: def_projs
+        procedure :: fourrier_trans
 end type
 
 contains
@@ -195,6 +197,47 @@ subroutine init(self)
     close(u)
 end subroutine
 
+subroutine fourrier_trans(self,k,R_vec,K_mat)
+    class(fplo_model) :: self
+    real(dp), intent(in) :: k(3)
+    complex(dp), intent(in) :: R_vec(:)
+    complex(dp), intent(out) :: K_mat(:,:)
+
+    integer :: a,j,i,n,m
+    logical :: calculate_exp
+    real(dp) :: r(3)
+
+    if (allocated(self%exp_tot)) then
+        if (norm2(self%exp_tot_k-k) > norm2(self%exp_tot_k+k)*1e-13) then
+            calculate_exp = .true.
+        else
+            calculate_exp = .false.
+        endif
+    else 
+         allocate(self%exp_tot(self%n_Hrs))
+         calculate_exp = .true.
+    endif
+
+    if (calculate_exp) then
+        do i=1, self%n_Hrs
+            r = self%rhos(:,i)
+            self%exp_tot(i)= dconjg(exp(ii*dot_product(k,r)))
+        end do
+        self%exp_tot_k = k
+    endif
+
+    j = 0
+    a = 1
+    do i=1, self%half
+        n = self%orbs(1,i)
+        m = self%orbs(2,i)
+        j = j + self%half_leno(i)
+        K_mat(n,m) = dotc(self%exp_tot(a:j),R_vec(a:j))
+        a = j + 1
+    end do
+
+end subroutine
+
 subroutine create_Hk(self,k,Hk)
     !--------------------------------------------------------------------------
     !Creates the k-dependent Hamiltonian at point k by Fourrier transforming Hr
@@ -220,30 +263,11 @@ subroutine create_Hk(self,k,Hk)
     integer :: i,n,m,j,a
     real(dp) :: r(3)
 
+
     allocate(Hk(self%n_wann,self%n_wann))
     Hk(:,:)=0_dp
 
-    if (allocated(self%exp_tot)) then
-         self%exp_tot(:)=0_dp
-    else 
-         allocate(self%exp_tot(self%n_Hrs))
-         self%exp_tot(:)=0_dp
-    endif
-
-    do i=1, self%n_Hrs
-        r = self%rhos(:,i)
-        self%exp_tot(i)= dconjg(exp(ii*dot_product(k,r)))
-    end do
-
-    j = 0
-    a = 1
-    do i=1, self%half
-        n = self%orbs(1,i)
-        m = self%orbs(2,i)
-        j = j + self%half_leno(i)
-        Hk(n,m) = dotc(self%exp_tot(a:j),self%Hr(a:j))
-        a = j + 1
-    end do
+    call self%fourrier_trans(k,self%Hr,Hk)
     
 end subroutine
 
@@ -274,6 +298,8 @@ subroutine create_vk(self,k,vk,ind)
 
     integer :: i,j,n,m,s,a
     real(dp) :: r(3)
+
+    logical :: use_subroutine
     
     allocate(vk(self%n_wann,self%n_wann,3))
     vk(:,:,:) = 0_dp
@@ -282,18 +308,10 @@ subroutine create_vk(self,k,vk,ind)
         if (present(ind)) then
             if (ind /= j) cycle
         endif
-        s = 0
-        a = 1
-        do i=1, self%half
-            n = self%orbs(1,i)
-            m = self%orbs(2,i)
-            s = s + self%half_leno(i)     
-            vk(n,m,j) = dotc(self%exp_tot(a:s),self%H_rhos(j,a:s))
-            a = s + 1
-        end do
+        call self%fourrier_trans(k,self%H_rhos(j,:),vk(:,:,j))
         do m=2, self%n_wann
             do n=1, m-1
-                vk(n,m,j) = conjg(vk(m,n,j))
+                vk(n,m,j) = dconjg(vk(m,n,j))
             end do
         end do
     end do
