@@ -936,7 +936,6 @@ subroutine create_smat(self,k,smat,atom)
                 end do
             end if
 
-
             srot = cos(self%s_rot_angle/2) * I_mat - (0_dp,1_dp) * sin(self%s_rot_angle/2) * ( smat(:,:,1) * self%s_rot_axis(1) + &
                     smat(:,:,2) * self%s_rot_axis(2) + smat(:,:,3) * self%s_rot_axis(3) )
             

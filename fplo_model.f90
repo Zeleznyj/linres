@@ -8,6 +8,7 @@ use constants
 use input
 use blas95
 use json_module
+use funcs, only: rotate_spin_matrix
 
 implicit none
 type, extends (gen_model) :: fplo_model
@@ -26,7 +27,8 @@ type, extends (gen_model) :: fplo_model
     integer, allocatable :: len_orb(:)
     type(projs_type) :: projs
     logical :: projs_defined
-
+    real(dp) :: s_rot_angle, s_rot_axis(3)
+    
     contains
         procedure :: init
         procedure :: create_smat
@@ -67,12 +69,32 @@ subroutine init(self)
     character(50) :: detective
     type(json_file) :: json
     character(len=:), allocatable :: ham_filename
-    logical :: found
+    logical :: found,found2
+    real(dp) :: rot_angle_t
+    real(dp), allocatable :: rot_axis_t(:)
 
     json = parse_input()
     call json%get('model.fplo.hamiltonian_file',ham_filename,found)
     if (.not. found) then
         stop 'model.fplo.hamiltonian_file must be present'
+    endif
+
+    call json%get('model.fplo.s_rot_angle',rot_angle_t,found)
+    call json%get('model.fplo.s_rot_axis',rot_axis_t,found2)
+    if ( (found .and. (.not. found2) ) .or. (found2 .and. (.not. found)) ) then
+        stop 'When model.fplo.s_rot_angle is pressent then also s_rot_axis must be present and vice versa'
+    endif
+    if (found) then
+        self%s_rot_angle = pi * rot_angle_t
+        if (size(rot_axis_t) /= 3) then
+            stop 'wrong model.fplo.s_rot_axis dimension'
+        endif
+        self%s_rot_axis = rot_axis_t
+    endif
+
+    if (.not. found) then
+        self%s_rot_angle = 0._dp
+        self%s_rot_axis = 0._dp
     endif
 
     open(newunit=u, file=ham_filename, status='old')
@@ -393,6 +415,15 @@ subroutine create_smat(self,k,smat,atom)
             end if
         end do
     endif
+
+    if ( abs(self%s_rot_angle) > 1e-14 ) then
+        if (atom_index == 0) then
+            call rotate_spin_matrix(smat,self%s_rot_axis,self%s_rot_angle)
+        else
+            call rotate_spin_matrix(smat,self%s_rot_axis,self%s_rot_angle,self%projs,atom_index)
+        endif
+    endif
+
 
 end subroutine
 

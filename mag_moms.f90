@@ -8,6 +8,7 @@ use k_integrate, only: cross_product,integrate_sum_1uc_para
 use generic_model
 use wann_model_mod
 use tb_model_mod
+use fplo_model_mod
 
 implicit none
 
@@ -35,6 +36,8 @@ if (inp%model == 'wann') then
     allocate(wann_model::model)
 else if (inp%model == 'tb') then
     allocate(tb_model::model)
+else if (inp%model == 'fplo') then
+    allocate(fplo_model::model)
 end if
 
 call model%init()
