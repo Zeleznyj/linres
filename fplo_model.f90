@@ -27,7 +27,7 @@ type, extends (gen_model) :: fplo_model
     integer, allocatable :: len_orb(:)
     type(projs_type) :: projs
     logical :: projs_defined
-    real(dp) :: s_rot_angle, s_rot_axis(3)
+    real(dp) :: q_axis(3)
     
     contains
         procedure :: init
@@ -71,7 +71,7 @@ subroutine init(self)
     character(len=:), allocatable :: ham_filename
     logical :: found,found2
     real(dp) :: rot_angle_t
-    real(dp), allocatable :: rot_axis_t(:)
+    real(dp), allocatable :: q_axis_t(:)
 
     json = parse_input()
     call json%get('model.fplo.hamiltonian_file',ham_filename,found)
@@ -79,22 +79,17 @@ subroutine init(self)
         stop 'model.fplo.hamiltonian_file must be present'
     endif
 
-    call json%get('model.fplo.s_rot_angle',rot_angle_t,found)
-    call json%get('model.fplo.s_rot_axis',rot_axis_t,found2)
-    if ( (found .and. (.not. found2) ) .or. (found2 .and. (.not. found)) ) then
-        stop 'When model.fplo.s_rot_angle is pressent then also s_rot_axis must be present and vice versa'
-    endif
+    call json%get('model.fplo.quantization_axis',q_axis_t,found)
     if (found) then
-        self%s_rot_angle = pi * rot_angle_t
-        if (size(rot_axis_t) /= 3) then
+        if (size(q_axis_t) /= 3) then
             stop 'wrong model.fplo.s_rot_axis dimension'
         endif
-        self%s_rot_axis = rot_axis_t
+        self%q_axis = q_axis_t/norm2(q_axis_t)
     endif
 
     if (.not. found) then
-        self%s_rot_angle = 0._dp
-        self%s_rot_axis = 0._dp
+        write(*,*) 'quantization_axis not defined in the input file, setting to [0,0,1]'
+        self%q_axis = [0,0,1]
     endif
 
     open(newunit=u, file=ham_filename, status='old')
@@ -368,6 +363,8 @@ subroutine create_smat(self,k,smat,atom)
     type(projs_type) :: projs
 
     integer :: i,orb,n_wann,atom_index
+    real(dp) :: eul_angle(2)
+    real(dp) :: new_z(3)
 
     if ((.not. present(atom)) .or. (atom == 0)) then
         atom_index = 0
@@ -416,14 +413,22 @@ subroutine create_smat(self,k,smat,atom)
         end do
     endif
 
-    if ( abs(self%s_rot_angle) > 1e-14 ) then
-        if (atom_index == 0) then
-            call rotate_spin_matrix(smat,self%s_rot_axis,self%s_rot_angle)
-        else
-            call rotate_spin_matrix(smat,self%s_rot_axis,self%s_rot_angle,self%projs,atom_index)
-        endif
+    !rotate the spin matrices
+    !in FPLO the quantization axis is always rotated to 001
+    !The way this is done is according to the source code of FPLO:
+    !First: rotate along z axis by eul_angle(1)
+    !Second: rotate along new y axis by eul_angle(2)
+    !The euler angles are defined below
+    eul_angle(2)=acos(min(max(-1.0_dp,self%q_axis(3)),1.0_dp))
+    eul_angle(1)=atan2(self%q_axis(2),self%q_axis(1))
+    new_z = [ -sin(eul_angle(2)), 0.0_dp, cos(eul_angle(2)) ]
+    if (atom_index == 0) then
+        call rotate_spin_matrix(smat,[0.0_dp,1.0_dp,0.0_dp],-eul_angle(2))
+        call rotate_spin_matrix(smat,[0.0_dp,0.0_dp,1.0_dp],-eul_angle(1))
+    else
+        call rotate_spin_matrix(smat,[0.0_dp,1.0_dp,0.0_dp],-eul_angle(2),self%projs,atom_index)
+        call rotate_spin_matrix(smat,[0.0_dp,0.0_dp,1.0_dp],-eul_angle(1),self%projs,atom_index)
     endif
-
 
 end subroutine
 
@@ -434,7 +439,6 @@ subroutine def_projs(self,projs)
     self%projs = projs
     self%projs_defined = .true.
 end subroutine
-
 
 end module
 
