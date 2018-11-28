@@ -151,7 +151,7 @@ if (rank == 0) then
     write(*,*) 'linres_k total:', times(6,2)-times(6,1), 's'
     write(*,*) 
     if (inp%linres == 'cisp') then
-        write(*,*) 'CISP in units of hbar*V/m'
+        write(*,*) 'CISP in units of hbar*m/V'
     elseif (inp%linres == 'cond') then
         write(*,*) 'Conductivity in units of 1/(Ohm*cm)'
     elseif (inp%linres == 'she' .or. inp%linres == 'she2') then
