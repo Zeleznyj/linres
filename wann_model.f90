@@ -93,6 +93,7 @@ subroutine read_wann_input(self)
     character(len=:), allocatable :: variable_path
     real(dp) :: rot_angle_t
     real(dp), allocatable :: rot_axis_t(:)
+    character(len=:), allocatable :: centers_unit
 
     json = parse_input()
 
@@ -115,11 +116,23 @@ subroutine read_wann_input(self)
     endif
 
     if ( self%f_type > 0) then
+
         variable_path = 'model.wann.centers'
         call json_get_matrix(json,variable_path,self%pos,found,trans=.true.)
         if (.not. found) stop 'model.wann.centers are missing or incorrect format'
         if (size(self%pos,1) /= 3) stop 'wrong dimension of the model.wann.centers'
+
+        call json%get('model.wann.centers_unit',centers_unit,found)
+        if (found) then
+            if (centers_unit == 'a.u.') then
+                self%pos = self%pos * bohr
+            elseif (centers_unit /= 'ang') then
+                stop 'Unrecognized centers_unit, only "a.u." and "ang" allowed' 
+            endif
+        endif
+    
     endif
+
 
     call json%get('model.wann.s_rot_angle',rot_angle_t,found)
     call json%get('model.wann.s_rot_axis',rot_axis_t,found2)
@@ -994,7 +1007,6 @@ subroutine create_smat(self,k,smat,atom)
                     I_mat(orb,orb) = (1._dp,0._dp)
                 end do
             end if
-
 
             srot = cos(self%s_rot_angle/2) * I_mat - (0_dp,1_dp) * sin(self%s_rot_angle/2) * ( smat(:,:,1) * self%s_rot_axis(1) + &
                     smat(:,:,2) * self%s_rot_axis(2) + smat(:,:,3) * self%s_rot_axis(3) )

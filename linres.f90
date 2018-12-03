@@ -13,6 +13,7 @@ use generic_model
 use wann_model_mod
 use tb_model_mod
 use Rashba_model_mod
+use fplo_model_mod
 implicit none
 
 integer :: i,j,l,m,n,o,q
@@ -58,10 +59,12 @@ call test_input(inp)
 !we initialize the model chosen in the input
 if (inp%model == 'wann') then
     allocate(wann_model::model)
-else if (inp%model == 'tb') then
+elseif (inp%model == 'tb') then
     allocate(tb_model::model)
 else if (inp%model == 'Rashba') then
     allocate(Rashba_model::model)
+elseif (inp%model == 'fplo') then
+    allocate(fplo_model::model)
 else
     stop 'wrong model type in input'
 endif
@@ -76,11 +79,7 @@ endif
 !if there are projections read them
 if (inp%n_projs > 0) then
     call read_projs(projs)
-    if (inp%model == 'wann') then
-        call model%def_projs(projs)
-    else if (inp%model == 'tb') then
-        call model%def_projs(projs)
-    endif
+    call model%def_projs(projs)
 endif
 
 nktot = inp%nk(1)*inp%nk(2)*inp%nk(3)
@@ -162,7 +161,7 @@ if (rank == 0) then
     write(*,*) 'linres_k total:', times(6,2)-times(6,1), 's'
     write(*,*) 
     if (inp%linres == 'cisp') then
-        write(*,*) 'CISP in units of hbar*V/m'
+        write(*,*) 'CISP in units of hbar*m/V'
     elseif (inp%linres == 'cond') then
         write(*,*) 'Conductivity in units of 1/(Ohm*cm)'
     elseif (inp%linres == 'she' .or. inp%linres == 'she2') then
