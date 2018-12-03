@@ -45,6 +45,7 @@ type, extends (gen_model) :: wann_model
         procedure :: create_smat
         procedure :: create_Hk
         procedure :: create_vk
+        procedure :: create_vk_dk
         procedure :: def_projs
         procedure, private :: read_pos
         procedure, private :: create_vr
@@ -256,7 +257,7 @@ subroutine init(self)
 
     call self%read_wann_ham()
 
-    call read_structure(self%latt_vecs)
+    call self%get_latt_vecs(self%latt_vecs)
 
     n_wann = self%n_orb
 
@@ -508,6 +509,77 @@ subroutine create_vk(self,k,vk,ind)
 
     end if
 
+
+end subroutine
+
+subroutine create_vk_dk(self,k,vk_dk)
+    !--------------------------------------------------------------------------
+    !Calculates the derivative of vk with respect to k
+    !right now only f_type = 1 is implemented
+    !--------------------------------------------------------------------------
+
+    class(wann_model) :: self
+    real(dp), intent(in) :: k(3)
+    complex(dp), allocatable, intent(out) :: vk_dk(:,:,:,:)
+
+    integer :: n_r
+    integer :: n_wann
+    integer :: i,j,n,m,r_i
+    complex(dp), allocatable :: exps_vec(:),exps_vec2(:),exps_vec3(:),exps_vec4(:)
+    real(dp) :: latt_vecs(3,3)
+    real(dp) :: r(3),rh(3)
+    complex(dp) :: expr,exprh
+
+    n_r = size(self%Hr,1)
+    n_wann = self%n_orb
+
+    allocate(vk_dk(n_wann,n_wann,3,3))
+    vk_dk(:,:,:,:) = 0_dp
+
+    latt_vecs = self%latt_vecs
+
+    if (self%f_type /= 1) then
+        stop 'vk_dk implemented only for f_type = 1'
+    endif
+
+    allocate(exps_vec(n_r))
+    allocate(exps_vec2(n_r))
+    allocate(exps_vec3(n_r))
+    allocate(exps_vec4(n_r))
+
+    do i=1,3
+        do j=1,3
+            do r_i=1,n_r
+                r = self%rpts(1,r_i) * latt_vecs(:,1) + self%rpts(2,r_i) * latt_vecs(:,2) + self%rpts(3,r_i) * latt_vecs(:,3)
+                expr = exp(ii*dot(r,k)) 
+
+                exps_vec(r_i) = dconjg(expr / self%r_deg(i))
+                exps_vec2(r_i) = dconjg(expr * r(i)  / self%r_deg(i))
+                exps_vec3(r_i) = dconjg(expr * r(j)  / self%r_deg(i))
+                exps_vec4(r_i) = dconjg(expr * r(i) * r(j) / self%r_deg(i))
+            end do
+            
+            do m=1,n_wann
+                do n=m, n_wann
+                    rh = ( self%pos(:,m)-self%pos(:,n) )
+                    exprh = exp(ii*dot(rh,k))
+                    vk_dk(n,m,i,j) =  - exprh * ( &
+                         rh(i) * rh(j) * dotc(exps_vec,self%Hr(:,n,m)) + &
+                         rh(j) * dotc(exps_vec2,self%Hr(:,n,m)) + &
+                         rh(i) * dotc(exps_vec3,self%Hr(:,n,m)) + &
+                         dotc(exps_vec4,self%Hr(:,n,m)))
+                 end do
+             end do
+             
+             do m=2,n_wann
+                 do n=1,m-1
+                     vk_dk(n,m,i,j) = dconjg(vk_dk(m,n,i,j)) 
+                 end do
+             end do
+         end do
+    end do
+
+    vk_dk = vk_dk / hbar / hbar
 
 end subroutine
 

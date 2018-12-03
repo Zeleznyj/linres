@@ -69,7 +69,7 @@ subroutine mat_ele(mat,evecs,ele)
 
 end subroutine
 
-subroutine linres_k(k,model,inp,X,times)
+subroutine linres_k(k,model,inp,X,times,normal)
     !--------------------------------------------------------------------------
     !Evaluates the interband CISP at point k. When integrated over k, this
     !gives the interband cisp.
@@ -102,12 +102,13 @@ subroutine linres_k(k,model,inp,X,times)
     type(input_type), intent(in) :: inp
     real(dp), intent(out), allocatable :: X(:,:,:,:,:)
     real(dp), optional, intent(inout) :: times(10,2)
+    real(dp), optional, intent(in) :: normal(3)
 
     complex(dp), allocatable :: Hk(:,:)
-    complex(dp), allocatable :: vk(:,:,:)
+    complex(dp), allocatable :: vk(:,:,:),vk_dk(:,:,:,:)
     complex(dp), allocatable :: smat(:,:,:)
     real(dp), allocatable :: w(:)
-    complex(dp), allocatable :: vk_ele(:,:,:)
+    complex(dp), allocatable :: vk_ele(:,:,:),vk_dk_ele(:,:,:,:)
     complex(dp), allocatable :: op1_ele(:,:,:)
     complex(dp), allocatable :: svmat(:,:)
     integer :: n_wann
@@ -295,6 +296,16 @@ subroutine linres_k(k,model,inp,X,times)
         end do
     endif
 
+    if ( any(inp%formulas == 22) .or. any(inp%formulas == 23)) then
+        call model%create_vk_dk(k,vk_dk)
+        allocate(vk_dk_ele(n_wann,n_wann,3,3))
+        do i=1,3
+            do j=1,3
+                call mat_ele(vk_dk(:,:,i,j),Hk,vk_dk_ele(:,:,i,j))
+            end do
+        end do
+    endif
+
     !timing5<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
         t = mpi_wtime() 
@@ -302,7 +313,7 @@ subroutine linres_k(k,model,inp,X,times)
     endif
     !timing5>>>>>>>>>>>>>>>>>>>>
 
-    !a loop over all the even formulas
+    !a loop over all the formulas
     do m=1,inp%n_fors
         !for this formula, the gamma dependence is 1/Gamma so we don't have to calculate for
         !all gammas
@@ -313,8 +324,19 @@ subroutine linres_k(k,model,inp,X,times)
                     X(:,:,l,q,m) = X(:,:,1,q,m) * inp%gam(1) / inp%gam(l)
                 end do
 
-            else if ( inp%formulas(m) == 21 ) then
-                Xboltz2 = boltzmann2_eval(inp%Ef(q),w,vk_ele,inp%T,inp%formulas(m))
+            else if ( any( inp%formulas(m) == [21,22,23,24] ) ) then
+                if (inp%formulas(m) == 21) then
+                    Xboltz2 = boltzmann2_eval(inp%Ef(q),w,vk_ele,inp%T,inp%formulas(m))
+                endif
+                if ( any( inp%formulas(m) == [22,23] ) ) then
+                    Xboltz2 = boltzmann2_eval(inp%Ef(q),w,vk_ele,inp%T,inp%formulas(m),vk_dk_ele)
+                endif
+                if ( inp%formulas(m) == 24 ) then
+                    if (.not. present(normal)) then
+                        stop 'for calculating formula 24 the normal must be present'
+                    endif
+                    Xboltz2 = boltzmann2_surface_eval(inp%Ef(q),w,vk_ele,inp%T,inp%formulas(m),normal)
+                endif
                 do l=1,n_gam
                     X(:,:,l,q,m) = reshape(Xboltz2,(/9,3/)) / inp%gam(l)**2
                 end do
@@ -451,44 +473,129 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,eps) result(x)
 
 end function
 
-function boltzmann2_eval(Ef,w,mat1,T,formula) result(x)
+recursive function boltzmann2_eval(Ef,w,vmat,T,formula,vdkmat) result(x)
 
     real(dp), intent(in) :: Ef
     real(dp), intent(in) :: w(:)
-    complex(dp), intent(in) :: mat1(:,:,:)
+    complex(dp), intent(in) :: vmat(:,:,:)
     real(dp), intent(in) :: T
     integer, intent(in) :: formula
+    complex(dp), intent(in), optional :: vdkmat(:,:,:,:)
 
     real(dp) :: x(3,3,3)
 
-    integer :: i,j,k,n,n_wann
+    integer :: i,j,k,n,m,n_wann
     real(dp) :: f,kT
+    real(dp) :: machine_eps
+
+    n_wann = size(w)
+    x = 0_dp
+
+    kT = kB * T
+    if (formula == 21) then
+
+        do n=1,n_wann
+            if ( abs( (w(n) - Ef) / kT ) > 50 ) then
+                f = 0._dp
+            else
+                f = 1 / kT**2 *  2 * ( 1 + exp( (w(n) - Ef) / kT ) )**(-3) * exp(  2*(w(n) - Ef) / kT) - &
+                    1 / kT**2 * ( 1 + exp( (w(n) - Ef) / kT ) )**(-2) * exp(  (w(n) - Ef) / kT) 
+            endif
+            do i=1,3
+                do j=1,3
+                    do k=1,3
+                        x(i,j,k) = x(i,j,k) + vmat(n,n,i) * vmat(n,n,j) * vmat(n,n,k) * f
+                    end do
+                end do
+            end do
+        end do
+
+        x = x/2.0_dp
+
+    elseif (formula == 22) then
+        machine_eps = epsilon(machine_eps)
+        if (.not. present(vdkmat) ) then
+            stop 'vdkmat must be present for formula 22'
+        end if
+        do n=1,n_wann
+            if ( abs( (w(n) - Ef) / kT ) > 50 ) then
+                f = 0._dp
+            else
+                f = -1 / kT / (1 + exp( (w(n) - Ef) / kT ))**(2) * exp( (w(n) - Ef) / kT )
+            endif
+            do i=1,3
+                do j=1,3
+                    do k=1,3
+                        x(i,j,k) = x(i,j,k) + vmat(n,n,i) * vdkmat(n,n,j,k) * f 
+                        do m=1,n_wann
+                            if  (n /= m) then
+                               !we have to get rid of degenerate states, otherwise this would diverge
+                                if ( abs(w(n)-w(m)) / abs(w(n)+w(m)) > 1000 * machine_eps ) then
+                                    x(i,j,k) = x(i,j,k) + vmat(n,n,i) * 2 * dble(vmat(n,m,j)*vmat(m,n,k)) / (w(n)-w(m)) * f
+                                end if 
+                            end if
+                        end do
+                    end do
+                end do
+            end do
+        end do
+    elseif (formula == 23) then
+        x = boltzmann2_eval(Ef,w,vmat,T,21) + boltzmann2_eval(Ef,w,vmat,T,22,vdkmat) 
+    elseif (formula /= 0) then
+        stop 'wrong formula switch'
+    endif
+
+    if (any(formula == [21,22])) then
+        !prefactors
+        x = eele**3 * ( hbar / 2 )**2 * x 
+        !units (so that the output is in 1/(Omega*V))
+        x = x / eV**2
+    endif
+
+end function
+
+function boltzmann2_surface_eval(Ef,w,vmat,T,formula,normal) result(x)
+
+    real(dp), intent(in) :: Ef
+    real(dp), intent(in) :: w(:)
+    complex(dp), intent(in) :: vmat(:,:,:)
+    real(dp), intent(in) :: T
+    integer, intent(in) :: formula
+    real(dp), intent(in) :: normal(3)
+
+    real(dp) :: x(3,3,3)
+    
+    real(dp) :: f,kT
+    integer :: n,n_wann,i,j,k
 
     n_wann = size(w)
 
     x = 0_dp
 
-    if (formula == 21) then
-
-        kT = kB * T
+    kT = kB * T
+    if (formula == 24) then
         do n=1,n_wann
-            f = 1 / kT**2 *  2 * ( 1 + exp( (w(n) - Ef) / kT ) )**(-3) * exp(  2*(w(n) - Ef) / kT) - &
-                1 / kT**2 * ( 1 + exp( (w(n) - Ef) / kT ) )**(-2) * exp(  (w(n) - Ef) / kT) 
+            if ( abs( (w(n) - Ef) / kT ) > 50 ) then
+                f = 0._dp
+            else
+                f = -1 / kT / (1 + exp( (w(n) - Ef) / kT ))**(2) * exp( (w(n) - Ef) / kT )
+            endif
             do i=1,3
                 do j=1,3
                     do k=1,3
-                        x(i,j,k) = x(i,j,k) + mat1(n,n,i) * mat1(n,n,j) * mat1(n,n,k) * f
+                        x(i,j,k) = x(i,j,k) + vmat(n,n,i) * vmat(n,n,k) * normal(j) * f
                     end do
                 end do
             end do
         end do
-        !prefactors
-        x = eele**3 * ( hbar / 2 )**2 * x 
-        !units (so that the output is in 1/(Omega*V))
-        x = x / eV**2
-    elseif (formula /= 0) then
+    else
         stop 'wrong formula switch'
     endif
+
+    !prefactors
+    x = eele**3 * ( hbar / 2 )**2 * x 
+    !units (so that the output is in 1/(Omega*V))
+    x = x / eV**2
 
 end function
 

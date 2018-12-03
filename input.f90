@@ -36,6 +36,7 @@ type bands_input_type
     real(dp), allocatable :: sym_kpts(:,:)
     character(1), allocatable :: kpts_names(:)
     logical :: print_Ham
+    logical :: plot_3d
 end type
 
 contains
@@ -280,8 +281,8 @@ subroutine test_input(inp,mode)
     !model
     if (mode2 == 'linres' ) then
         if ( inp%model == 'None' ) stop 'Model must be defined.'
-        if (.not. any( [ character(len=4) ::  'tb','wann' ] == inp%model)) then
-            stop 'model must be one of wann,tb'
+        if (.not. any( [ character(len=6) ::  'tb','wann','Rashba' ] == inp%model)) then
+            stop 'model must be one of wann,tb,Rashba'
         endif
     endif
 
@@ -313,20 +314,29 @@ subroutine test_input(inp,mode)
             if ( inp%eps == -1._dp ) stop 'Epsilon must be specified if formula 1 is used'
         endif
         if ( any (inp%formulas == 21)) then
-            if ( inp%T == -1._dp ) stop 'T must be specified if formula 21 is used'
+            if ( inp%T == -1._dp ) stop 'temperature must be specified if formula 21 is used'
         endif
     endif
 
     if (mode2 == 'linres' ) then
         if (inp%linres == 'cond2') then
-            do i =1,inp%n_fors
-                if ( inp%formulas(i) /= 21 ) then
-                    stop 'only formula 21 can be used in the cond2 mode'
+            do i=1,inp%n_fors
+                if (.not. inp%formulas(i) == 21 .and. &
+                    .not. inp%formulas(i) == 22 .and. &
+                    .not. inp%formulas(i) == 23 .and. &
+                    .not. inp%formulas(i) == 24 ) then
+                        stop 'only formulas 21,22,23,24 can be used in the cond2 mode'
                 endif
             enddo
+            if (any(inp%formulas == 24) .and. inp%n_fors /= 1) then
+                stop 'formula 24 cannot be used together with other formulas'
+            endif
         else
-            if (any (inp%formulas == 21) ) then
-                stop 'formula 21 can only be used in the cond2 mode'
+            if (any(inp%formulas == 21) .or. &
+                any(inp%formulas == 22) .or. &
+                any(inp%formulas == 23) .or. &
+                any(inp%formulas == 24) ) then
+                stop 'formulas 21,22,23,24 can only be used in the cond2 mode'
             endif
         endif
     endif
@@ -404,11 +414,17 @@ subroutine read_bands_input(band_inp)
 
     call json%get('bands.n_kpts',band_inp%n_kpts,found)
     if (.not. found) stop 'bands.n_kpts input missing'
-    variable_path = 'bands.kpts'
-    call json_get_matrix(json,variable_path,band_inp%sym_kpts,is_matrix,trans=.true.)
-    if (.not. is_matrix) stop 'bands.kpts missing or format is wrong'
-    if (size(band_inp%sym_kpts,1) /= 3) stop 'wrong shape of the bands.kpts array'
-    band_inp%n_sym_kpts = size(band_inp%sym_kpts,2)
+
+    call json%get('bands.3d',band_inp%plot_3d,found)
+    if (.not. found) band_inp%plot_3d = .false.
+
+    if (.not. band_inp%plot_3d) then
+        variable_path = 'bands.kpts'
+        call json_get_matrix(json,variable_path,band_inp%sym_kpts,is_matrix,trans=.true.)
+        if (.not. is_matrix) stop 'bands.kpts missing or format is wrong'
+        if (size(band_inp%sym_kpts,1) /= 3) stop 'wrong shape of the bands.kpts array'
+        band_inp%n_sym_kpts = size(band_inp%sym_kpts,2)
+    endif
 
     call json%get('bands.print_hamiltonian',band_inp%print_ham,found)
     if (.not. found) band_inp%print_ham = .false.

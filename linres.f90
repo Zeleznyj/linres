@@ -8,10 +8,11 @@ use mpi
 use constants
 use input
 use eval_k, only: linres_k
-use k_integrate, only: cross_product,integrate_sum_1uc_para
+use k_integrate, only: cross_product,integrate_sum_1uc_para,integrate_sum_1uc_boundaries
 use generic_model
 use wann_model_mod
 use tb_model_mod
+use Rashba_model_mod
 implicit none
 
 integer :: i,j,l,m,n,o,q
@@ -30,7 +31,7 @@ integer, allocatable :: atoms(:)
 class(gen_model), allocatable :: model
 real(dp) :: Xcond2(3,3,3)
 
-character(len=10), parameter :: version = '0.4.6'
+character(len=10), parameter :: version = '0.4.11'
 times = 0_dp
 
 call mpi_init(ierr)
@@ -59,10 +60,14 @@ if (inp%model == 'wann') then
     allocate(wann_model::model)
 else if (inp%model == 'tb') then
     allocate(tb_model::model)
+else if (inp%model == 'Rashba') then
+    allocate(Rashba_model::model)
 else
     stop 'wrong model type in input'
 endif
 call model%init()
+
+call model%get_latt_vecs(latt_vecs)
 
 if (rank == 0) then 
     t2 = mpi_wtime()
@@ -105,25 +110,30 @@ if (rank == 0) then
     t3 = mpi_wtime()
 endif
 
-!integrate the linear response formular over k
-X = reshape(integrate_sum_1uc_para(func,inp%n_op1*3*n_gam*nEf*n_fors,inp%nk,latt_vecs,rank),&
-    [inp%n_op1,3,n_gam,nEf,n_fors])
-vol = dot_product(latt_vecs(:,1),cross_product(latt_vecs(:,2),latt_vecs(:,3)))
-!convert to correct units
-if (inp%linres == 'cisp') then
-    !Convert to units of hbar * V / m - it's a spin per unit cell per unit electric field
-    X = X * vol / (2*pi)**3 * 1e-10_dp / 2  / eV
-elseif (inp%linres == 'cond') then
-    !convert to units 1/Omega/cm
-    X = X  * (-eele) / (2*pi)**3 * 1e-8_dp / eV / 1e-16_dp
-elseif (inp%linres == 'she' .or. inp%linres == 'she2') then
-    !to get proper units we have to divide by 2 to get correct spin and convert A to cm
-    !We also have to divide by 2pi^3 because thats missing in the k integral
-    !then we have result in hbar/e/Omega/cm
-    X = X * 10**8 /2 / (2*pi)**3
-elseif (inp%linres == 'cond2') then
-    !just need to include the 2pi^3 factor which is missing in the integral
-    X = X / (2*pi)**3 
+if (inp%formulas(1) /= 24) then
+    !integrate the linear response formular over k
+    X = reshape(integrate_sum_1uc_para(func,inp%n_op1*3*n_gam*nEf*n_fors,inp%nk,latt_vecs,rank),&
+        [inp%n_op1,3,n_gam,nEf,n_fors])
+    vol = dot_product(latt_vecs(:,1),cross_product(latt_vecs(:,2),latt_vecs(:,3)))
+    !convert to correct units
+    if (inp%linres == 'cisp') then
+        !Convert to units of hbar * V / m - it's a spin per unit cell per unit electric field
+        X = X * vol / (2*pi)**3 * 1e-10_dp / 2  / eV
+    elseif (inp%linres == 'cond') then
+        !convert to units 1/Omega/cm
+        X = X  * (-eele) / (2*pi)**3 * 1e-8_dp / eV / 1e-16_dp
+    elseif (inp%linres == 'she' .or. inp%linres == 'she2') then
+        !to get proper units we have to divide by 2 to get correct spin and convert A to cm
+        !We also have to divide by 2pi^3 because thats missing in the k integral
+        !then we have result in hbar/e/Omega/cm
+        X = X * 10**8 /2 / (2*pi)**3
+    elseif (inp%linres == 'cond2') then
+        !just need to include the 2pi^3 factor which is missing in the integral
+        X = X / (2*pi)**3 
+    endif
+else
+    X = reshape(integrate_sum_1uc_boundaries(func_24,inp%n_op1*3*n_gam*nEf*n_fors,inp%nk,latt_vecs),&
+        [inp%n_op1,3,n_gam,nEf,n_fors])
 endif
 
 call mpi_reduce(X,Xtot,inp%n_op1*3*n_gam*nEf*n_fors,mpi_double_precision,mpi_sum,0,mpi_comm_world,ierr)
@@ -264,5 +274,18 @@ contains
 
     end function
 
+    !this is a wrapper for the linres_k function so that this function can be sent to k_integrate
+    function func_24(k,n,normal)
+        real(dp), intent(in) :: k(3)
+        integer, intent(in) :: n
+        real(dp), intent(in) :: normal(3)
+        real(dp) :: func_24(n)
+
+        real(dp), allocatable :: Xo(:,:,:,:,:)
+
+        call linres_k(k,model,inp,Xo,times=times,normal=normal)
+        func_24 = reshape(Xo,[inp%n_op1*3*n_gam*nEf*n_fors])
+
+    end function
 
 end program

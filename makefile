@@ -4,7 +4,7 @@ json_fortran_path = /home/zeleznyj/bin/json-fortran/lib
 link = ${MKLROOT}/lib/intel64/libmkl_blas95_lp64.a ${MKLROOT}/lib/intel64/libmkl_lapack95_lp64.a -Wl,--start-group ${MKLROOT}/lib/intel64/libmkl_intel_lp64.a ${MKLROOT}/lib/intel64/libmkl_core.a ${MKLROOT}/lib/intel64/libmkl_sequential.a ${MKLROOT}/lib/intel64/libmkl_core.a -Wl,--end-group -lpthread -lm -ldl $(json_fortran_path)/libjsonfortran.a
 compile =  -I${MKLROOT}/include/intel64/lp64 -I${MKLROOT}/include  -I$(json_fortran_path)/mod
 
-objects = constants.o input.o generic_model.o wann_model.o tb_model.o eval_k.o k_integrate.o
+objects = constants.o input.o generic_model.o wann_model.o tb_model.o Rashba_model.o eval_k.o k_integrate.o
 
 DEBUG ?= 0
 ifeq ($(DEBUG),1)

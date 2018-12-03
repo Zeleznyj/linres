@@ -2,8 +2,6 @@ module k_integrate
 use constants
 use mpi
 implicit none
-private
-public cross_product,integrate_sum_1uc, find_recvecs,integrate_sum_1uc_para
     
 contains
 
@@ -32,11 +30,12 @@ subroutine find_recvecs(latt_vecs,rec_vecs,rec_vol)
     rec_vecs(:,2) = 2*pi * cross_product(latt_vecs(:,3),latt_vecs(:,1)) / vol
     rec_vecs(:,3) = 2*pi * cross_product(latt_vecs(:,1),latt_vecs(:,2)) / vol
 
-    rec_vol = (2*pi)**3 / vol
+    rec_vol = (2*pi)**3 / abs(vol)
 
 end subroutine
 
 function k2kindex(k,nk) 
+    !not really needed anywhere at this point
     integer, intent(in) :: k(3)
     integer, intent(in) :: nk(3)
     integer :: k2kindex
@@ -50,11 +49,33 @@ function kindex2k(i,nk) result(k)
     integer, intent(in) :: nk(3)
     integer :: k(3)
 
-    k(1) = i/(nk(2)*nk(3))
-    k(2) = (i-k(1)*nk(2)*nk(3))/nk(3)
-    k(3) = i-k(1)*nk(2)*nk(3)-k(2)*nk(3)
+    k(1) = (i-1)/(nk(2)*nk(3))
+    k(2) = (i-1-k(1)*nk(2)*nk(3))/nk(3)
+    k(3) = i-1-k(1)*nk(2)*nk(3)-k(2)*nk(3)
 
 end function
+
+function k2kindex_2d(k,nk)
+    !not really needed anywhere at this point
+    integer, intent(in) :: k(2)
+    integer, intent(in) :: nk(2)
+    integer :: k2kindex_2d
+
+    k2kindex_2d = k(1) * nk(2) + k(2) + 1
+
+end function
+
+function kindex2k_2d(i,nk) result(k)
+    !The functino looks like this since I index ks from zero but is from 1
+    integer, intent(in) :: i
+    integer, intent(in) :: nk(2)
+    integer :: k(2)
+
+    k(1) = (i-1) / nk(2)
+    k(2) = i -1 - k(1) * nk(2)
+
+end function
+
 
 subroutine distribute_k(nk,ntasks,rank,ls,lf)
     integer, intent(in) :: nk,ntasks,rank
@@ -272,5 +293,109 @@ function integrate_sum_1uc_para(func,nout,nk,latt_vecs,rank)
     integrate_sum_1uc_para = I
 
 end function        
+
+function integrate_sum_2d_para(func,nout,nk,vec1,vec2,k0,normal_direction) result(I)
+    interface
+        function func(k,n,normal)
+            import
+            real(dp), intent(in):: k(3)
+            integer, intent(in) :: n
+            real(dp), intent(in) :: normal(3)
+            real(dp) :: func(n)
+        end function func
+    end interface
+    integer, intent(in) :: nout
+    integer, intent(in) :: nk(2)
+    real(dp), intent(in) :: vec1(3),vec2(3)
+    real(dp), intent(in) :: k0(3)
+    integer :: normal_direction
+
+    real(dp) :: I(nout)
+
+    integer :: ntasks,rank,ierr
+    integer :: j,ls,lf
+    integer :: kj(2)
+    real(dp) :: k(3),kf(2),vol_dk
+    real(dp) :: normal(3)
+    real(dp) :: res(nout)
+
+    call mpi_comm_size(mpi_comm_world,ntasks,ierr)
+    call mpi_comm_rank(mpi_comm_world,rank,ierr)
+
+    call distribute_k(nk(1)*nk(2),ntasks,rank,ls,lf)
+
+    I = 0_dp
+
+    normal = cross_product(vec1,vec2)
+    normal = normal_direction * normal / norm2(normal)
+    vol_dk = norm2(cross_product(vec1,vec2)) / dble(nk(1)) / dble(nk(2))
+
+    do j=ls,lf
+        kj = kindex2k_2d(j,nk)
+        kf(1) = dble(kj(1))/dble(nk(1))
+        kf(2) = dble(kj(2))/dble(nk(2))
+
+        k = k0 + vec1 * kf(1) + vec2 * kf(2)
+
+        res = func(k,nout,normal)
+        
+        I = I + res * vol_dk
+    end do
+
+end function
+
+function integrate_sum_1uc_boundaries(func,nout,nk,latt_vecs) result(I)
+    interface
+        function func(k,n,normal)
+            import
+            real(dp), intent(in):: k(3)
+            integer, intent(in) :: n
+            real(dp), intent(in) :: normal(3)
+            real(dp) :: func(n)
+        end function func
+    end interface
+    integer, intent(in) :: nout
+    integer, intent(in) :: nk(3)
+    real(dp), intent(in) :: latt_vecs(3,3)
+    real(dp) :: I(nout)
+
+    real(dp) :: rec_vecs(3,3)
+    real(dp) :: vol
+    real(dp) :: k0(3)
+    real(dp) :: triple
+    integer :: normal_direction
+
+    I = 0_dp
+    
+    call find_recvecs(latt_vecs,rec_vecs,vol)
+
+    triple = dot_product(rec_vecs(:,3),cross_product(rec_vecs(:,1),rec_vecs(:,2)))
+    normal_direction = nint(triple/abs(triple))
+
+    k0 = 0._dp
+    I = I + integrate_sum_2d_para(func,nout,[nk(1),nk(2)],rec_vecs(:,1),rec_vecs(:,2),k0,-normal_direction)
+
+    k0 = rec_vecs(:,3)
+    I = I + integrate_sum_2d_para(func,nout,[nk(1),nk(2)],rec_vecs(:,1),rec_vecs(:,2),k0,normal_direction)
+
+    triple = dot_product(rec_vecs(:,1),cross_product(rec_vecs(:,2),rec_vecs(:,3)))
+    normal_direction = nint(triple/abs(triple))
+
+    k0 = 0._dp
+    I = I + integrate_sum_2d_para(func,nout,[nk(2),nk(3)],rec_vecs(:,2),rec_vecs(:,3),k0,-normal_direction)
+
+    k0 = rec_vecs(:,1)
+    I = I + integrate_sum_2d_para(func,nout,[nk(3),nk(3)],rec_vecs(:,2),rec_vecs(:,3),k0,normal_direction)
+
+    triple = dot_product(rec_vecs(:,2),cross_product(rec_vecs(:,1),rec_vecs(:,3)))
+    normal_direction = nint(triple/abs(triple))
+
+    k0 = 0._dp
+    I = I + integrate_sum_2d_para(func,nout,[nk(1),nk(3)],rec_vecs(:,1),rec_vecs(:,3),k0,-normal_direction)
+
+    k0 = rec_vecs(:,2)
+    I = I + integrate_sum_2d_para(func,nout,[nk(1),nk(3)],rec_vecs(:,1),rec_vecs(:,3),k0,normal_direction)
+
+end function
 
 end module
