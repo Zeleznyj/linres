@@ -7,5 +7,5 @@
 .*.swo
 .*.swn
 makefile_*
-tests/*
+test/*
 wiki/*

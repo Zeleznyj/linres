@@ -8,7 +8,7 @@ use constants
 use input
 use blas95
 use json_module
-use funcs, only: rotate_spin_matrix
+use funcs, only: test_projs,rotate_spin_matrix
 
 implicit none
 type, extends (gen_model) :: fplo_model
@@ -28,6 +28,7 @@ type, extends (gen_model) :: fplo_model
     type(projs_type) :: projs
     logical :: projs_defined
     real(dp) :: q_axis(3)
+    real(dp) :: latt_vecs(3,3)
     
     contains
         procedure :: init
@@ -37,6 +38,7 @@ type, extends (gen_model) :: fplo_model
         procedure :: def_projs
         procedure :: create_vk_dk
         procedure :: fourrier_trans
+        procedure :: get_latt_vecs => get_latt_vecs_fplo
 end type
 
 contains
@@ -100,7 +102,7 @@ subroutine init(self)
     end do
     do i=1, 3
         read(u,*) latt_vecs(:,i)
-        latt_vecs(:,i)=latt_vecs(:,i)*bohr
+        self%latt_vecs(:,i)=latt_vecs(:,i)*bohr
     end do
     do i=1, 9
         read(u,*)
@@ -366,6 +368,7 @@ subroutine create_smat(self,k,smat,atom)
     integer :: i,orb,n_wann,atom_index
     real(dp) :: eul_angle(2)
     real(dp) :: new_z(3)
+    logical :: rotate
 
     if ((.not. present(atom)) .or. (atom == 0)) then
         atom_index = 0
@@ -414,21 +417,24 @@ subroutine create_smat(self,k,smat,atom)
         end do
     endif
 
-    !rotate the spin matrices
-    !in FPLO the quantization axis is always rotated to 001
-    !The way this is done is according to the source code of FPLO:
-    !First: rotate along z axis by eul_angle(1)
-    !Second: rotate along new y axis by eul_angle(2)
-    !The euler angles are defined below
-    eul_angle(2)=acos(min(max(-1.0_dp,self%q_axis(3)),1.0_dp))
-    eul_angle(1)=atan2(self%q_axis(2),self%q_axis(1))
-    new_z = [ -sin(eul_angle(2)), 0.0_dp, cos(eul_angle(2)) ]
-    if (atom_index == 0) then
-        call rotate_spin_matrix(smat,[0.0_dp,1.0_dp,0.0_dp],-eul_angle(2))
-        call rotate_spin_matrix(smat,[0.0_dp,0.0_dp,1.0_dp],-eul_angle(1))
-    else
-        call rotate_spin_matrix(smat,[0.0_dp,1.0_dp,0.0_dp],-eul_angle(2),self%projs,atom_index)
-        call rotate_spin_matrix(smat,[0.0_dp,0.0_dp,1.0_dp],-eul_angle(1),self%projs,atom_index)
+    rotate = .true.
+    if (rotate) then
+        !rotate the spin matrices
+        !in FPLO the quantization axis is always rotated to 001
+        !The way this is done is according to the source code of FPLO:
+        !First: rotate along z axis by eul_angle(1)
+        !Second: rotate along new y axis by eul_angle(2)
+        !The euler angles are defined below
+        eul_angle(2)=acos(min(max(-1.0_dp,self%q_axis(3)),1.0_dp))
+        eul_angle(1)=atan2(self%q_axis(2),self%q_axis(1))
+        new_z = [ -sin(eul_angle(2)), 0.0_dp, cos(eul_angle(2)) ]
+        if (atom_index == 0) then
+            call rotate_spin_matrix(smat,[0.0_dp,1.0_dp,0.0_dp],-eul_angle(2))
+            call rotate_spin_matrix(smat,[0.0_dp,0.0_dp,1.0_dp],-eul_angle(1))
+        else
+            call rotate_spin_matrix(smat,[0.0_dp,1.0_dp,0.0_dp],-eul_angle(2),self%projs,atom_index)
+            call rotate_spin_matrix(smat,[0.0_dp,0.0_dp,1.0_dp],-eul_angle(1),self%projs,atom_index)
+        endif
     endif
 
 end subroutine
@@ -439,6 +445,11 @@ subroutine def_projs(self,projs)
 
     self%projs = projs
     self%projs_defined = .true.
+
+    if (.not. test_projs(projs)) then
+        stop 'Projs need to always include both spin-up and spin-down orbitals: &
+            the projections must be pairs of orb,orb+1.'
+    endif
 end subroutine
 
 subroutine create_vk_dk(self,k,vk_dk)
@@ -448,6 +459,13 @@ subroutine create_vk_dk(self,k,vk_dk)
     complex(dp), allocatable, intent(out) :: vk_dk(:,:,:,:)
 
     stop 'not implemented'
+end subroutine
+
+subroutine get_latt_vecs_fplo(self,latt_vecs)
+    class(fplo_model) :: self
+    real(dp) :: latt_vecs(3,3)
+
+    latt_vecs = self%latt_vecs
 end subroutine
 
 end module

@@ -1,12 +1,44 @@
 module funcs
 
 use constants
-use input, only: projs_type
+use input, only: input_type,projs_type
 use blas95
 
 implicit none
 
 contains
+
+function test_projs(projs) result(ok)
+    !--------------------------------------------------------------------------
+    !Tests if projs contain both spin-up and spin-down orbitals, which is
+    !necessary in the FPLO mode. In the wannier mode, this seems to not be necessary
+    !at this point, though rotations would probablly not work.
+    !
+    !Assumes the s_type = 1 type of spin matrix.
+    !--------------------------------------------------------------------------
+
+    type(projs_type), intent(in) :: projs
+    logical :: ok
+
+    integer :: a,i,orb
+
+    ok = .true.
+    do a =1,projs%n_atoms
+        do i=1,projs%n_orbs(a)
+            orb = projs%orbs(i,a)
+            if (modulo(orb,2) == 1) then
+                if (i == projs%n_orbs(a)) then
+                    ok = .false.
+                else
+                    if (projs%orbs(i+1,a) /= orb+1) then
+                        ok = .false.
+                    endif
+                endif
+            endif
+        enddo
+    enddo
+    
+end function
 
 subroutine rotate_spin_matrix(smat,s_rot_axis,s_rot_angle,projs,atom)
     !--------------------------------------------------------------------------
@@ -65,5 +97,61 @@ subroutine rotate_spin_matrix(smat,s_rot_axis,s_rot_angle,projs,atom)
         call gemm(srot,smat_t(:,:,i),smat(:,:,i))
     end do
 end subroutine
+
+function Fermi_Dirac_d1(E,Ef,T,tres) result(f)
+    !--------------------------------------------------------------------------
+    !First derivative of the Fermi-Dirac distribution function
+    !--------------------------------------------------------------------------
+    real(dp), intent(in) :: E
+    real(dp), intent(in) :: Ef
+    real(dp), intent(in) :: T
+    integer, intent(in), optional :: tres
+    real(dp) :: f
+
+    integer :: tres_in
+    real(dp) :: kT
+
+    if (not(present(tres))) then
+        tres_in = 50
+    else
+        tres_in = tres
+    endif
+    kT = kB * T
+    if ( abs( (E - Ef) / kT ) > tres_in ) then
+        f = 0._dp
+    else
+        f = -1 / kT / (1 + exp( (E - Ef) / kT ))**(2) * exp( (E - Ef) / kT )
+    endif
+
+end function
+
+function Fermi_Dirac_d2(E,Ef,T,tres) result(f)
+    !--------------------------------------------------------------------------
+    !Second derivative of the Fermi-Dirac distribution function
+    !--------------------------------------------------------------------------
+    real(dp), intent(in) :: E
+    real(dp), intent(in) :: Ef
+    real(dp), intent(in) :: T
+    integer, intent(in), optional :: tres
+    real(dp) :: f
+
+    integer :: tres_in
+    real(dp) :: kT
+
+    if (not(present(tres))) then
+        tres_in = 50
+    else
+        tres_in = tres
+    endif
+    kT = kB * T
+    if ( abs( (E - Ef) / kT ) > tres_in ) then
+        f = 0._dp
+    else
+        f = 1 / kT**2 *  2 * ( 1 + exp( (E - Ef) / kT ) )**(-3) * exp(  2*(E - Ef) / kT) - &
+            1 / kT**2 * ( 1 + exp( (E - Ef) / kT ) )**(-2) * exp(  (E - Ef) / kT) 
+    endif
+
+end function
+
 
 end module

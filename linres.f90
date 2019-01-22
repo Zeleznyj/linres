@@ -7,7 +7,7 @@ program linres
 use mpi
 use constants
 use input
-use eval_k, only: linres_k
+use eval_k, only: response_k
 use k_integrate, only: cross_product,integrate_sum_1uc_para,integrate_sum_1uc_boundaries
 use generic_model
 use wann_model_mod
@@ -16,9 +16,9 @@ use Rashba_model_mod
 use fplo_model_mod
 implicit none
 
-integer :: i,j,l,m,n,o,q
-real(dp), allocatable :: X(:,:,:,:,:)
-real(dp), allocatable :: Xtot(:,:,:,:,:)
+integer :: i,j,l,m,n,o,q,r,l2,par(4)
+real(dp), allocatable :: X(:,:)
+real(dp), allocatable :: Xtot(:,:)
 real(dp) :: t1,t2,t3,t4
 real(dp) :: times(10,2)
 integer :: ierr,rank,ntasks
@@ -30,9 +30,12 @@ type(input_type) :: inp
 type(projs_type) :: projs
 integer, allocatable :: atoms(:)
 class(gen_model), allocatable :: model
-real(dp) :: Xcond2(3,3,3)
+real(dp), allocatable :: Xlinres(:,:)
+real(dp), allocatable :: Xcond2(:,:,:)
+integer :: X_rank
+real(dp), allocatable :: X2(:,:),X3(:,:,:),X4(:,:,:,:)
 
-character(len=10), parameter :: version = '0.4.11'
+character(len=10), parameter :: version = '0.4.13'
 times = 0_dp
 
 call mpi_init(ierr)
@@ -41,8 +44,6 @@ if (rank == 0) then
     t1 = mpi_wtime()
 endif
 call mpi_comm_size(mpi_comm_world,ntasks,ierr)
-
-call read_structure(latt_vecs)
 
 call read_input(inp)
 
@@ -53,8 +54,6 @@ if (rank == 0) then
     write(*,*) '*****************************'
     write(*,*) ''
 endif
-
-call test_input(inp)
 
 !we initialize the model chosen in the input
 if (inp%model == 'wann') then
@@ -76,8 +75,8 @@ if (rank == 0) then
     t2 = mpi_wtime()
 endif
 
-!if there are projections read them
-if (inp%n_projs > 0) then
+!if there are projections read the projection definitions
+if (inp%n_projs_inp > 0) then
     call read_projs(projs)
     call model%def_projs(projs)
 endif
@@ -91,51 +90,78 @@ if (rank == 0) then
     endif
 endif
 
-n_gam = size(inp%gam)
-nEf = size(inp%Ef)
-n_fors = inp%n_fors
-n_projs = max(1,inp%n_projs)
-allocate(X(inp%n_op1,3,n_gam,nEf,n_fors))
-allocate(Xtot(inp%n_op1,3,n_gam,nEf,n_fors))
-
-allocate(atoms(n_projs))
-if (inp%n_projs == 0) then
-    atoms(1) = 0
-else
-    atoms = inp%atoms
-endif
+allocate(X(inp%n_X,inp%n_params))
+allocate(Xtot(inp%n_X,inp%n_params))
+allocate(X2(3,3))
+allocate(X3(3,3,3))
+allocate(X4(3,3,3,3))
 
 if (rank == 0) then 
     t3 = mpi_wtime()
 endif
 
-if (inp%formulas(1) /= 24) then
-    !integrate the linear response formular over k
-    X = reshape(integrate_sum_1uc_para(func,inp%n_op1*3*n_gam*nEf*n_fors,inp%nk,latt_vecs,rank),&
-        [inp%n_op1,3,n_gam,nEf,n_fors])
-    vol = dot_product(latt_vecs(:,1),cross_product(latt_vecs(:,2),latt_vecs(:,3)))
-    !convert to correct units
-    if (inp%linres == 'cisp') then
-        !Convert to units of hbar * V / m - it's a spin per unit cell per unit electric field
-        X = X * vol / (2*pi)**3 * 1e-10_dp / 2  / eV
-    elseif (inp%linres == 'cond') then
-        !convert to units 1/Omega/cm
-        X = X  * (-eele) / (2*pi)**3 * 1e-8_dp / eV / 1e-16_dp
-    elseif (inp%linres == 'she' .or. inp%linres == 'she2') then
-        !to get proper units we have to divide by 2 to get correct spin and convert A to cm
-        !We also have to divide by 2pi^3 because thats missing in the k integral
-        !then we have result in hbar/e/Omega/cm
-        X = X * 10**8 /2 / (2*pi)**3
-    elseif (inp%linres == 'cond2') then
-        !just need to include the 2pi^3 factor which is missing in the integral
-        X = X / (2*pi)**3 
-    endif
-else
-    X = reshape(integrate_sum_1uc_boundaries(func_24,inp%n_op1*3*n_gam*nEf*n_fors,inp%nk,latt_vecs),&
-        [inp%n_op1,3,n_gam,nEf,n_fors])
+!integrate the linear response formular over k
+X = reshape(integrate_sum_1uc_para(func,inp%n_X*inp%n_params,inp%nk,latt_vecs,rank),&
+    [inp%n_X,inp%n_params])
+vol = dot_product(latt_vecs(:,1),cross_product(latt_vecs(:,2),latt_vecs(:,3)))
+
+!------------- UNITS ---------------
+
+!this is missing in the integral, it's a prefactor because we are actually calculating a sum
+!over k-points
+X = X / (2*pi)**3 
+!Since the integral returns result per unit cell volume, which is in angstrom we need to convert to m
+X = X / 1e-30
+
+if (inp%order == 1) then
+    !convert to units of [A/vol]*m/V, where vol is the volume of unit cell
+    !That is units of the observable A per unit cell volume per electric field
+    X = X * 1e-10_dp / eV
+elseif (inp%order == 2) then
+    !convert to units of [A]/m/V**2 == [A/vol] * m**2/V**2
+    !That is units of the observable A per unit cell volume per electric field squared
+    X = X * 1e-20_dp / eV**2
 endif
 
-call mpi_reduce(X,Xtot,inp%n_op1*3*n_gam*nEf*n_fors,mpi_double_precision,mpi_sum,0,mpi_comm_world,ierr)
+!add correct prefactors for the units of the observable A
+!also other unit conversions specific to each calculation
+if (inp%linres == 'cisp') then
+    !We want spin in a unit cell per electric field
+    !So we need to multiply by vol to get spin per unit cell volume and divide by 2
+    !since the spin matrix within the code is just the pauli matrix
+    !the unit cell volume is in angstrom so this has to be converted to m
+    X = X * vol * 1e-30_dp / 2 
+    !X = X * vol * 1e-10_dp / 2  / eV
+elseif (inp%linres == 'cond') then
+    !convert to units 1/Omega/cm
+    !in the calculation A is just velocity operator so we need to add factor -e
+    !v is in the units of A/s so we need to convert to m/s too
+    X = X  * (-eele) * 1e-10_dp
+    if (inp%order == 1) then
+        !This would have the units of 1/Ohm/m, but we want 1/Ohm/cm so we need in the end:
+        X = X / 1e2_dp
+        !X = X  * (-eele)  * 1e-8_dp / eV / 1e-16_dp
+    !for inp%order == 2 we don't have to do anything as the units are already what we want: 1/Ohm/V
+    endif
+        
+elseif (inp%linres == 'she' ) then
+    !Convert the velocity from Ang/s to m/s and add factor of 2 because of spin
+    X = X  * 1e-10_dp / 2
+    !This gives the result in h/Ohm/m, but we want hbar/e/Ohm/cm
+    !so we need to mulitply by e and convert m to cm
+    !We want the result in the units of hbar/e / cm / Omega
+    if (inp%order == 1) then
+        X = X * eele / 1e2_dp
+    else if (inp%order == 2) then
+        X = X * eele
+    endif
+    !X = X * 10**8 /2 / (2*pi)**3
+!elseif (inp%linres == 'cond2') then
+    !just need to include the 2pi^3 factor which is missing in the integral
+    !X = X 
+endif
+
+call mpi_reduce(X,Xtot,inp%n_X*inp%n_params,mpi_double_precision,mpi_sum,0,mpi_comm_world,ierr)
 
 if (rank == 0) then 
     t4 = mpi_wtime()
@@ -158,58 +184,85 @@ if (rank == 0) then
     write(*,*) 'matrix elements of velocity took:', times(2,2)-times(2,1), 's'
     write(*,*) 'matrix elements of spin(for all projections) took:', times(4,2)-times(4,1), 's'
     write(*,*) 'evaluating all the linear response formulas for all gammas took:', times(5,2)-times(5,1), 's'
-    write(*,*) 'linres_k total:', times(6,2)-times(6,1), 's'
+    write(*,*) 'response_k total:', times(6,2)-times(6,1), 's'
     write(*,*) 
-    if (inp%linres == 'cisp') then
-        write(*,*) 'CISP in units of hbar*m/V'
-    elseif (inp%linres == 'cond') then
-        write(*,*) 'Conductivity in units of 1/(Ohm*cm)'
-    elseif (inp%linres == 'she' .or. inp%linres == 'she2') then
-        write(*,*) 'SHE in units of hbar/e/Omega/cm'
-    elseif (inp%linres == 'cond2') then
-        write(*,*) 'Cond2 in units of 1/(Omega*V)'
+    if (inp%order == 1) then
+        if (inp%linres == 'cisp') then
+            write(*,*) 'CISP in units of hbar*m/V'
+        elseif (inp%linres == 'cond') then
+            write(*,*) 'Conductivity in units of 1/(Ohm*cm)'
+        elseif (inp%linres == 'she' .or. inp%linres == 'she2') then
+            write(*,*) 'SHE in units of hbar/e/Omega/cm'
+        endif
+    elseif (inp%order == 2) then
+        if (inp%linres == 'cond') then
+            write(*,*) 'Second-order conductivity in units of 1/(Omega*V)'
+        endif
+        if (inp%linres == 'she') then
+            write(*,*) 'Second-order spin conductivity in units of hbar/e/(Omega*V)'
+        endif
     endif
 
     
-    do l=1,n_gam
+    do l=1,inp%params%n_gammas
         write(*,*) '*****************************'
-        write(*,*) 'Gamma: ', inp%gam(l)
-        do q=1,nEf
-            if ( nEf > 1) then
+        write(*,*) 'Gamma: ', inp%params%gammas(l)
+        do q=1,inp%params%n_Efs
+            if ( inp%params%n_Efs > 1) then
                 write(*,*)
-                write(*,*) 'fermi level:', inp%Ef(q)
+                write(*,*) 'fermi level:', inp%params%Efs(q)
             endif
-            do n=1,n_projs
-                if (inp%n_projs > 0 ) then
-                    if (inp%atoms(n)==0) then
+            do n=1,inp%params%n_projs
+                if (inp%n_projs_inp > 0 ) then
+                    if (inp%params%projs(n)==0) then
                         write(*,*) 'Total:'
                     else
-                        write(*,*) 'Projection on atom', inp%atoms(n)
+                        write(*,*) 'Projection on atom', inp%params%projs(n)
                     endif
                 endif
-                do m=1,inp%n_fors
-                    write(*,*) 'Formula: ', inp%formulas(m)
+                do m=1,inp%params%n_formulas
+                    write(*,*) 'Formula: ', inp%params%formulas(m)
+                    l2 = inp%params%get_r([m,q,l,n])
                     if (inp%linres == 'cond' .or. inp%linres == 'cisp') then
-                        do i =1,3
-                            write(*,*) (Xtot((n-1)*3+i,j,l,q,m),j=1,3)
-                        end do
-                    else if (inp%linres == 'she') then
-                        do i=1,3
-                            write(*,*) 'spin_component', i
-                            do j=1,3
-                                write(*,*) (Xtot((i-1)*3+j,o,l,q,m),o=1,3)
+                        if (inp%order == 1) then
+                            X2 = reshape(Xtot(:,l2),[3,3])
+                            do i =1,3
+                                !write(*,*) (Xlinres((n-1)*3+i,j),j=1,3)
+                                write(*,*) X2(i,:)
                             end do
-                            write(*,*)
-                        end do
-                    else if (inp%linres == 'cond2') then
-                        xcond2 = reshape(Xtot(:,:,l,q,m),[3,3,3])
-                        do i=1,3
-                            do j=1,3
-                                do o=1,3
-                                    write(*,*) i,j,o, Xcond2(i,j,o)
+                        elseif (inp%order == 2) then
+                            X3 = reshape(Xtot(:,l2),[3,3,3])
+                            do i=1,3
+                                do j=1,3
+                                    do o=1,3
+                                        write(*,*) i,j,o, X3(i,j,o)
+                                    enddo
                                 enddo
-                            enddo
-                        end do
+                            end do
+                        endif
+                    else if (inp%linres == 'she') then
+                        if (inp%order == 1) then
+                            X3 = reshape(Xtot(:,l2),[3,3,3])
+                            do i=1,3
+                                write(*,*) 'spin_component', i
+                                do j=1,3
+                                    write(*,*) X3(i,j,:)
+                                end do
+                                write(*,*)
+                            end do
+                        elseif (inp%order == 2) then
+                            X4 = reshape(Xtot(:,l2),[3,3,3,3])
+                            do i=1,3
+                                write(*,*) 'spin_component', i
+                                do j=1,3
+                                    do o=1,3
+                                        do r=1,3
+                                            write(*,*) j,o,r,X4(i,j,o,r)
+                                        end do
+                                    end do
+                                end do
+                            end do
+                        endif
                     end if
                     write(*,*)
                 end do
@@ -223,14 +276,16 @@ if ( rank == 0 ) then
     write(*,*) '*****************************'
     write(*,*) 'Input parameters'
     write(*,*) 'Calculation:', inp%linres
+    write(*,*) 'Order:', inp%order
     write(*,*) 'Model:', inp%model
     write(*,*) 'nk:', inp%nk(:)
-    write(*,*) 'gamma:', inp%gam(:)
-    write(*,*) 'Ef:', inp%Ef(:)
-    write(*,*) 'Formulas:', inp%formulas(:)
+    write(*,*) 'gamma:', inp%params%gammas(:)
+    write(*,*) 'Ef:', inp%params%Efs(:)
+    write(*,*) 'Formulas:', inp%params%formulas(:)
     write(*,*) 'Epsilon:', inp%eps
-    if (inp%n_projs > 0) then
-        write(*,*) 'Projections:', inp%atoms(:)
+    write(*,*) 'Temperature:', inp%T
+    if (inp%n_projs_inp > 0) then
+        write(*,*) 'Projections:', inp%params%projs(:)
     end if
     if (inp%model == 'wann') then
         write(*,*) 'f_type:', model%f_type
@@ -243,15 +298,43 @@ if (rank == 0 ) then
     write(*,*) 
     write(*,*) '*****************************'
     write(*,*) 'Unformatted output:'
-    do i=1,inp%n_op1
-        do j=1,3
-            do l=1,n_gam
-                do q=1,nEf
-                    do m=1,n_fors
-                        write(*,*) i,j,inp%gam(l),inp%Ef(q),m,Xtot(i,j,l,q,m)
-                    end do
-                end do
-            end do
+
+    write(*,*) 'rank: '
+    if (inp%linres == 'cisp' .or. inp%linres == 'cond') then
+        X_rank = 1
+    elseif (inp%linres == 'she') then
+        X_rank = 2
+    endif
+    X_rank = X_rank + inp%order
+    write(*,*) X_rank
+
+    write(*,*) 'Parameter ranges:'
+
+    write(*,*) 'Formula: '
+    do i=1,inp%params%n_formulas
+        write(*,*) inp%params%formulas(i)
+    end do
+
+    write(*,*) 'Gamma: '
+    do i=1,inp%params%n_gammas
+        write(*,*) inp%params%gammas(i)
+    end do
+
+    write(*,*) 'Fermi: '
+    do i=1,inp%params%n_Efs
+        write(*,*) inp%params%Efs(i)
+    end do
+
+    write(*,*) 'Projection: '
+    do i=1,inp%params%n_projs
+        write(*,*) inp%params%projs(i)
+    end do
+
+    do l=1,inp%n_params
+        par = inp%params%get(l)
+        write(*,*) 'Param: ', par(1),par(3),par(2),par(4)
+        do i=1,inp%n_X
+            write(*,*) Xtot(i,l)
         end do
     end do
 end if
@@ -260,30 +343,16 @@ call mpi_finalize(ierr)
 
 contains 
 
-    !this is a wrapper for the linres_k function so that this function can be sent to k_integrate
+    !this is a wrapper for the response_k function so that this function can be sent to k_integrate
     function func(k,n)
         real(dp), intent(in) :: k(3)
         integer, intent(in) :: n
         real(dp) :: func(n)
 
-        real(dp), allocatable :: Xo(:,:,:,:,:)
+        real(dp), allocatable :: Xo(:,:)
 
-        call linres_k(k,model,inp,Xo,times=times)
-        func = reshape(Xo,[inp%n_op1*3*n_gam*nEf*n_fors])
-
-    end function
-
-    !this is a wrapper for the linres_k function so that this function can be sent to k_integrate
-    function func_24(k,n,normal)
-        real(dp), intent(in) :: k(3)
-        integer, intent(in) :: n
-        real(dp), intent(in) :: normal(3)
-        real(dp) :: func_24(n)
-
-        real(dp), allocatable :: Xo(:,:,:,:,:)
-
-        call linres_k(k,model,inp,Xo,times=times,normal=normal)
-        func_24 = reshape(Xo,[inp%n_op1*3*n_gam*nEf*n_fors])
+        call response_k(k,model,inp,Xo,times=times)
+        func = reshape(Xo,[inp%n_X*inp%n_params])
 
     end function
 

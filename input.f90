@@ -8,20 +8,98 @@ implicit none
 !Contains all the necessary input parameters and subroutine for reading them.
 !--------------------------------------------------------------------------
 
+type params_type
+    !--------------------------------------------------------------------------
+    !This class is used within input_type to store all the iterable parameters
+    !
+    !The parameters are stored as a 1D array, which contains all combinations of
+    !parameters
+    !Right now the iterable parameters are: 
+    !Formula, Fermi level, Gamma, Projection
+    !This could easily be expanded in the future
+    !
+    !That is for each l, we have (formula,Ef,gamma,projection)
+    !
+    !To initialize do
+    !    params%init(Formulas,Efs,gammas)
+    !or
+    !    params%init(Formulas,Efs,gammas,projections)
+    !
+    !If projections are not included then only the total projection is added.
+    !
+    !The parameter ranges for individual parameters can be accessed through:
+    !
+    !-params%formulas
+    !-params%Efs
+    !-params%gammas
+    !-params%projs
+    !
+    !The parameters for a parameter set with index l can be accessed by:
+    !-param%formula(l)
+    !-param%Ef(l)
+    !-param%gamma(l)
+    !-param%projection(l)
+    !
+    !Or using get, it is possible to get positions in the individual parameter ranges:
+    !
+    ![p1,p2,p3,p4] = param%get(l)
+    !param%formula(l) = param%formulas(p1) ...
+    !
+    !Conversely the index of a parameter set can be obtained through get_r:
+    !
+    !For (formula=params%formulas(p1),Ef=params%Efs(p2),..)
+    !l = params%get_r([p1,p2,p3,p4])
+    !
+    !--------------------------------------------------------------------------
+
+    integer :: n_params
+    integer :: n_gammas
+    integer :: n_Efs
+    integer :: n_formulas
+    integer :: n_projs
+    integer :: n_projs_inp
+
+    real(dp), allocatable :: gammas(:)
+    real(dp), allocatable :: Efs(:)
+    integer, allocatable :: formulas(:)
+    integer, allocatable :: projs(:)
+
+    integer, allocatable :: params_list(:,:)
+
+    logical :: initialized = .false.
+
+    contains
+        procedure :: init => init_params
+        procedure :: get
+        procedure :: gamma => get_gamma
+        procedure :: Ef => get_Ef
+        procedure :: formula => get_formula
+        procedure :: proj => get_proj
+        procedure :: get_r
+end type
 
 type input_type
+    !These are variables that have to be specified as an input
     character(len=:), allocatable :: linres
     character(len=:), allocatable :: model
     integer :: nk(3)
-    real(dp), allocatable :: gam(:)
-    real(dp), allocatable :: Ef(:)
-    integer :: n_fors
-    integer, allocatable :: formulas(:)
     real(dp) :: eps
-    integer :: n_projs
-    integer, allocatable :: atoms(:)
-    integer :: n_op1
     real(dp) :: T
+    type(params_type) :: params
+
+    !these variables are derived from the previous variables and 
+    !don't have to be specified as an input
+    !They can be set automatically by the def_derived_vars method
+    integer :: n_params
+    integer :: n_projs_inp !This should be zero if no projection is done
+    integer :: n_op1
+    integer :: n_X
+    integer :: order
+    integer :: rank
+
+    contains
+        procedure :: def_derived_vars 
+        procedure :: test
 end type
 
 type projs_type
@@ -121,9 +199,11 @@ subroutine read_input(inp)
     integer, allocatable :: nk(:)
     integer :: nk2,n_gammas,i
     real(dp) :: gamma_min,gamma_max,gam
+    real(dp), allocatable :: gammas(:)
+    integer, allocatable :: formulas(:),atoms(:)
     integer :: nEf
     real(dp) :: de,Ef
-    real(dp), allocatable :: Efs(:)
+    real(dp), allocatable :: Efs(:), Efs2(:)
     integer ::  f1
     integer, allocatable :: f1a(:)
 
@@ -131,8 +211,7 @@ subroutine read_input(inp)
 
     call json%get('calculation.calc',inp%linres,found)
     if (.not. found) inp%linres = 'None'
-
-
+    
     call json%get('model.model_type',inp%model,found)
     if (.not. found) inp%model = 'None'
 
@@ -166,35 +245,35 @@ subroutine read_input(inp)
             stop 'gammas must be positive'
         end if
 
-        allocate(inp%gam(n_gammas))
+        allocate(gammas(n_gammas))
         if (n_gammas == 1) then
-            inp%gam(1) = gamma_min
+            gammas(1) = gamma_min
         else
             do i=1,n_gammas
-                inp%gam(i) = 10._dp ** ( (log10(gamma_max)-log10(gamma_min)) * &
+                gammas(i) = 10._dp ** ( (log10(gamma_max)-log10(gamma_min)) * &
                     (i-1)/(n_gammas-1) + log10(gamma_min))
             end do
         endif
     else
         call json%get('calculation.gammas',gam,found)
         if (found) then
-            allocate(inp%gam(1))
-            inp%gam = gam
+            allocate(gammas(1))
+            gammas = gam
         else
-            call json%get('calculation.gammas',inp%gam,found)
+            call json%get('calculation.gammas',gammas,found)
         endif
     endif
 
     !Fermi level
     call json%get('calculation.fermi',Ef,found)
     if (found) then
-        allocate(inp%Ef(1))
-        inp%Ef(1) = Ef
+        allocate(Efs2(1))
+        Efs2(1) = Ef
     else
         call json%get('calculation.fermi',Efs,found)
         if (found) then
-            allocate(inp%Ef(size(Efs)))
-            inp%Ef = Efs
+            allocate(Efs2(size(Efs)))
+            Efs2 = Efs
         else
             call json%get('calculation.fermi.n',nEf,found)
             if (found) then
@@ -207,12 +286,12 @@ subroutine read_input(inp)
                 if ( mod(nEf,2) == 0 ) then
                     nEf = nEf + 1
                 end if
-                allocate(inp%Ef(nEf))
+                allocate(Efs2(nEf))
                 if (nEf == 1) then
-                    inp%Ef(1) = Ef
+                    Efs2(1) = Ef
                 else
                     do i=1,nEf
-                        inp%Ef(i) = Ef-dE + (i-1)/dble(nEf-1) * ( 2*dE )
+                        Efs2(i) = Ef-dE + (i-1)/dble(nEf-1) * ( 2*dE )
                     end do
                 endif
             endif
@@ -221,36 +300,23 @@ subroutine read_input(inp)
     
     call json%get('calculation.formulas',f1,found)
     if (found) then
-        inp%n_fors = 1
-        allocate(inp%formulas(1))
-        inp%formulas(1) = f1
+        allocate(formulas(1))
+        formulas(1) = f1
     else
         call json%get('calculation.formulas',f1a,found)
         if (found) then
-            inp%n_fors = size(f1a)
-            allocate(inp%formulas(size(f1a)))
-            inp%formulas = f1a
-        else
-            inp%n_fors = 0
+            allocate(formulas(size(f1a)))
+            formulas = f1a
         endif
     endif
 
-    call json%get('calculation.projections',inp%atoms,found)
+    call json%get('calculation.projections',atoms,found)
     if (found) then
-        inp%n_projs = size(inp%atoms)
+        inp%n_projs_inp = size(atoms)
     else
-        inp%n_projs = 0
+        inp%n_projs_inp = 0
     endif
 
-    if (inp%linres == 'cisp') then
-        inp%n_op1 = max(1,inp%n_projs)*3
-    else if (inp%linres == 'cond') then
-        inp%n_op1 = 3
-    else if (inp%linres == 'she') then
-        inp%n_op1 = 9
-    else if (inp%linres == 'cond2') then
-        inp%n_op1 = 9
-    endif 
 
     call json%get('calculation.epsilon',inp%eps,found)
     if (.not. found) inp%eps = -1._dp
@@ -258,10 +324,72 @@ subroutine read_input(inp)
     call json%get('calculation.temperature',inp%T,found)
     if (.not. found) inp%T = -1._dp
 
+    if ( (.not. allocated(formulas)) .or. &
+         (.not. allocated(Efs2)) .or. &
+         (.not. allocated(gammas)) ) then
+         stop ' You must specify formulas, Gamma and Ef'
+     endif
+    
+    if (allocated(atoms)) then
+        call inp%params%init(formulas,Efs2,gammas,atoms)
+    else
+        call inp%params%init(formulas,Efs2,gammas)
+    endif
+    call inp%def_derived_vars()
+    call inp%test()
+
 end subroutine
 
-subroutine test_input(inp,mode)
-    type(input_type), intent(inout) :: inp
+subroutine def_derived_vars(self)
+    class(input_type) :: self
+
+    real(dp), allocatable :: formula_orders(:)
+    integer :: i,n_fors
+
+    self%n_projs_inp = self%params%n_projs_inp
+    self%n_params = self%params%n_params
+
+    if ( self%params%initialized ) then
+        n_fors = self%params%n_formulas
+        allocate(formula_orders(self%params%n_formulas))
+        do i=1,n_fors
+            formula_orders(i) = get_formula_order(self%params%formulas(i))
+        end do
+        do i=2,n_fors
+            if ( formula_orders(i) /= formula_orders(1) ) then
+                stop 'You cannot mix formulas corrresponding to different response orders'
+            endif
+        enddo
+        self%order = formula_orders(1)
+    endif
+
+    if (self%linres == 'cisp') then
+        self%n_op1 = self%params%n_projs*3
+    else if (self%linres == 'cond') then
+        self%n_op1 = 3
+    else if (self%linres == 'she') then
+        self%n_op1 = 9
+    endif
+
+    if ( self%order == 1 ) then
+        if (self%linres == 'she') then
+            self%n_X = 27
+        else
+            self%n_X = 9
+        endif
+    else if (self%order == 2 ) then
+        if (self%linres == 'she') then
+            self%n_X = 27*3
+        else
+            self%n_X = 27
+        endif
+    endif
+
+
+end subroutine
+
+subroutine test(self,mode)
+    class(input_type) :: self
     character(len=:), allocatable, intent(in), optional :: mode
     
     character(len=:), allocatable :: mode2
@@ -271,88 +399,173 @@ subroutine test_input(inp,mode)
 
     !calc
     if ( mode2 == 'linres' ) then
-        if ( inp%linres == 'None' ) stop 'Calc must be defined.'
-        !if (.not. any((/ 'cond','cisp','she'/) == inp%linres)) then
-        if (.not. any( [ character(len=5) ::  'cond','cond2','cisp','she' ] == inp%linres)) then
-            stop 'calc must be one of cond, cond2, cisp, she'
+        if ( self%linres == 'None' ) stop 'Calc must be defined.'
+        !if (.not. any((/ 'cond','cisp','she'/) == self%linres)) then
+        if (.not. any( [ character(len=5) ::  'cond','cisp','she' ] == self%linres)) then
+            stop 'calc must be one of cond, cisp, she'
         endif
     endif
 
     !model
     if (mode2 == 'linres' ) then
-        if ( inp%model == 'None' ) stop 'Model must be defined.'
-        if (.not. any( [ character(len=6) ::  'tb','wann','Rashba','fplo' ] == inp%model)) then
+        if ( self%model == 'None' ) stop 'Model must be defined.'
+        if (.not. any( [ character(len=6) ::  'tb','wann','Rashba','fplo' ] == self%model)) then
             stop 'model must be one of wann,tb,Rashba,fplo'
         endif
     endif
 
     !nk
     if (mode2 == 'linres' ) then
-        if (inp%nk(1) == -1) stop 'nk must be defined'
-        if ( any( inp%nk <= 0 ) ) stop 'nk must be positive'
+        if (self%nk(1) == -1) stop 'nk must be defined'
+        if ( any( self%nk <= 0 ) ) stop 'nk must be positive'
     endif
 
     !gammas
     if (mode2 == 'linres' ) then
-        if (.not. allocated(inp%gam)) stop 'gammas must be present'
-        if ( any(inp%gam < 0)) stop 'gammas must be positive'
-    endif
-    
-    !fermi
-    if (mode2 == 'linres' ) then
-        if (.not. allocated(inp%Ef)) stop 'fermi must be present'
-    endif
-
-    !formulas
-    if (mode2 == 'linres' ) then
-        if ( inp%n_fors == 0) stop 'You must specify at least one formula'
+        if (.not. self%params%initialized ) then
+            stop 'params must be set.'
+        endif
     endif
 
     !epsilon and T
     if (mode2 == 'linres' ) then
-        if ( any (inp%formulas == 1)) then
-            if ( inp%eps == -1._dp ) stop 'Epsilon must be specified if formula 1 is used'
+        if ( any (self%params%formulas == 1)) then
+            if ( self%eps == -1._dp ) stop 'Epsilon must be specified if formula 1 is used'
         endif
-        if ( any (inp%formulas == 21)) then
-            if ( inp%T == -1._dp ) stop 'temperature must be specified if formula 21 is used'
-        endif
-    endif
-
-    if (mode2 == 'linres' ) then
-        if (inp%linres == 'cond2') then
-            do i=1,inp%n_fors
-                if (.not. inp%formulas(i) == 21 .and. &
-                    .not. inp%formulas(i) == 22 .and. &
-                    .not. inp%formulas(i) == 23 .and. &
-                    .not. inp%formulas(i) == 24 ) then
-                        stop 'only formulas 21,22,23,24 can be used in the cond2 mode'
-                endif
-            enddo
-            if (any(inp%formulas == 24) .and. inp%n_fors /= 1) then
-                stop 'formula 24 cannot be used together with other formulas'
-            endif
-        else
-            if (any(inp%formulas == 21) .or. &
-                any(inp%formulas == 22) .or. &
-                any(inp%formulas == 23) .or. &
-                any(inp%formulas == 24) ) then
-                stop 'formulas 21,22,23,24 can only be used in the cond2 mode'
-            endif
+        if ( any (self%params%formulas == [3,21,22,23])) then
+            if ( self%T == -1._dp ) stop 'temperature must be specified if formulas 3,21,22,23 are used'
         endif
     endif
 
     !projections
     if (mode2 == 'linres' ) then
-        if ( inp%n_projs > 0 .and. ( inp%linres == 'cond' .or. &
-                                     inp%linres == 'she' .or. & 
-                                     inp%linres == 'cond2') ) then
-            write(*,*) 'WARNING: Projections only allowed for cisp.'
-            write(*,*) 'WARNING: setting n_projs = 0'
-            inp%n_projs = 0
+        if ( self%n_projs_inp > 0 .and. ( self%linres == 'cond' .or. &
+                                     self%linres == 'she' .or. & 
+                                     self%linres == 'cond2') ) then
+            stop 'Projections only allowed for cisp.'
         endif
     endif
 
 end subroutine
+
+subroutine init_params(self,formulas,Efs,gammas,projs)
+    class(params_type) :: self
+    integer, intent(in) :: formulas(:)
+    real(dp), intent(in) :: Efs(:)
+    real(dp), intent(in) :: gammas(:)
+    integer, intent(in), optional :: projs(:)
+
+    integer :: i,j,k,l,m
+
+    self%n_gammas = size(gammas)
+    self%n_Efs = size(Efs)
+    self%n_formulas = size(formulas)
+
+    if (.not. present(projs) ) then
+        self%n_projs_inp = 0
+        self%n_projs = 1
+        self%projs = [0]
+    else
+        self%n_projs = size(projs)
+        self%n_projs_inp = self%n_projs
+        self%projs = projs
+    endif
+
+    !allocate(self%gammas(self%n_gammas))
+    !allocate(self%Efs(self%n_Efs))
+    !allocate(self%formulas(self%n_formulas))
+
+    self%gammas = gammas
+    self%Efs = Efs
+    self%formulas = formulas
+
+    self%n_params = self%n_gammas * self%n_Efs * self%n_formulas * self%n_projs
+    allocate(self%params_list(self%n_params,4))
+
+    l = 0
+    do i=1,self%n_formulas
+        do j=1,self%n_Efs
+            do k=1,self%n_gammas
+                do m=1,self%n_projs
+                    l = l + 1
+                    self%params_list(l,:) = [i,j,k,m]
+                end do
+            end do
+        end do
+    end do
+
+    self%initialized = .true.
+
+end subroutine
+
+function get(self,l) result(par)
+    class(params_type) :: self
+    integer, intent(in) :: l
+    integer :: par(4)
+
+    par = self%params_list(l,:)
+end function
+
+function get_formula(self,l) result(var)
+    class(params_type) :: self
+    integer, intent(in) :: l
+    integer :: var
+
+    integer :: i
+
+    i = self%params_list(l,1)
+    var = self%formulas(i)
+end function
+
+function get_Ef(self,l) result(var)
+    class(params_type) :: self
+    integer, intent(in) :: l
+    real(dp) :: var
+
+    integer :: i 
+
+    i = self%params_list(l,2)
+    var = self%Efs(i)
+end function
+
+function get_gamma(self,l) result(var)
+    class(params_type) :: self
+    integer, intent(in) :: l
+    real(dp) :: var
+
+    integer :: i 
+
+    i = self%params_list(l,3)
+    var = self%projs(i)
+end function
+
+function get_proj(self,l) result(var)
+    class(params_type) :: self
+    integer, intent(in) :: l
+    integer :: var
+
+    integer :: i 
+
+    i = self%params_list(l,4)
+    var = self%projs(i)
+end function
+
+function get_r(self,par) result(l)
+    class(params_type) :: self
+    integer, intent(in) :: par(4)
+    integer :: l
+
+    l = (par(1)-1) * self%n_Efs * self%n_gammas * self%n_projs &
+        + (par(2)-1) * self%n_gammas * self%n_projs &
+        + (par(3)-1) * self%n_projs &
+        + par(4)
+
+    if (.not. all( par == self%get(l) ) ) then
+        write(*,*) par,l
+        write(*,*) self%get(l)
+        stop 'error in get_r'
+    endif
+end function
 
 subroutine write_input()
 
@@ -469,6 +682,16 @@ subroutine read_structure(latt_vecs)
         endif
     endif
 end subroutine
+
+function get_formula_order(n_for) result(order)
+    integer, intent(in) :: n_for
+    integer :: order
+    
+    if (any(n_for == [1,2,3,11,12])) order = 1
+
+    if (any(n_for == [21,22,23])) order = 2
+
+end function
 
 end module
 

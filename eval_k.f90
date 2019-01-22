@@ -5,9 +5,10 @@ use mpi
 use constants
 use input
 use generic_model
+use funcs, only: Fermi_Dirac_d1,Fermi_Dirac_d2
 implicit none
 private
-public :: eigen, mat_ele,linres_k
+public :: eigen, mat_ele,response_k
 
 contains
 
@@ -69,40 +70,39 @@ subroutine mat_ele(mat,evecs,ele)
 
 end subroutine
 
-subroutine linres_k(k,model,inp,X,times,normal)
+subroutine response_k(k,model,inp,X,times)
     !--------------------------------------------------------------------------
-    !Evaluates the interband CISP at point k. When integrated over k, this
-    !gives the interband cisp.
+    !Evaluates response at one k-point for model and the input parameters in inp
     !
-    !Args;
+    !Args:
     !   k: the k points
     !   model (class(gen_model)): can be any class that extends the gen_model
     !       class. We only need procedures for creating Hk, vk and smat from
-    !       this object.
+    !       this class.
     !   inp (type(input_type)): the input type
     !       contains all the necessary information about parameters of the
     !       calculation, in particular the gamma values, Fermi level, projections
     !       and the actual quantity we are calculating
+    !       - some parameters stored in inp can contain a range of values, then
+    !         the response is calculated for all of them
     ! 
     !Returns:
-    !   X: containts the cisp tensor
-    !      format: X(i,j,gamma,Ef), where j is always the last component of the
-    !       tensor (that is the component of the second operator in the
-    !       linear response formula) and i labels the first operator components
-    !       in case of cond: i=1,3
-    !       in case of cisp: i=(n-1)*3+l, where n is the number of spin-projection
-    !           and l is the first component of the cisp tensor
-    !       in case of she: i=(l-1)*3 + k, where l,k are the first two components
-    !           of the tensor
+    !   X: containts the response tensor
+    !      format: 
+    !       - the first index contains the response for one set of parameters
+    !       - it is reshaped to 1d form using the reshape function, to get
+    !         the correct form, just reshape it back
+    !       - For example, for SHE linear response: X_r = reshape(X(:,l),[3,3,3])
+    !       - the second index labels the paramters, each value correpons to one set
+    !         of parameters as they are stored in inp%params    
     !--------------------------------------------------------------------------
 
 
     real(dp), intent(in) :: k(3)
     class(gen_model) :: model
     type(input_type), intent(in) :: inp
-    real(dp), intent(out), allocatable :: X(:,:,:,:,:)
+    real(dp), intent(out), allocatable :: X(:,:)
     real(dp), optional, intent(inout) :: times(10,2)
-    real(dp), optional, intent(in) :: normal(3)
 
     complex(dp), allocatable :: Hk(:,:)
     complex(dp), allocatable :: vk(:,:,:),vk_dk(:,:,:,:)
@@ -114,11 +114,15 @@ subroutine linres_k(k,model,inp,X,times,normal)
     integer :: n_wann
     integer :: n_gam,nEf
     integer :: n_projs
-    integer :: n_op1
-    integer, allocatable :: atoms(:)
-    integer :: i,j,l,m,n,q
+    integer :: n_op1,n_op12
+    integer :: i,j,l,m,n,q,l2
     real(dp) :: t
-    real(dp) :: Xboltz2(3,3,3)
+    real(dp), allocatable :: Xlinres(:,:)
+    real(dp), allocatable :: Xboltz2(:,:,:)
+    integer :: var(4),formula,gam_l
+    real(dp) :: gam,Ef
+    integer :: atom
+    logical, allocatable :: calculated(:)
 
     !timing6<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
@@ -127,9 +131,6 @@ subroutine linres_k(k,model,inp,X,times,normal)
     endif
     !timing6>>>>>>>>>>>>>>>>>>>>
 
-    n_gam = size(inp%gam)
-    nEf = size(inp%Ef)
-    n_projs = max(1,inp%n_projs)
     n_wann = model%n_orb
     allocate(svmat(n_wann,n_wann))
 
@@ -189,9 +190,18 @@ subroutine linres_k(k,model,inp,X,times,normal)
 
     !n_op1 is the number of first operators in the linear response formula
     n_op1 = inp%n_op1
+    if (inp%linres == 'she') then
+        n_op12 = 9
+    elseif (any(inp%linres == ['cond','cisp'])) then
+        n_op12 = 3
+    endif
 
     allocate(op1_ele(n_wann,n_wann,n_op1))
-    allocate(X(n_op1,3,n_gam,nEf,inp%n_fors))
+    allocate(X(inp%n_X,inp%n_params))
+    allocate(Xlinres(inp%n_op1,3))
+    allocate(Xboltz2(inp%n_op1,3,3))
+    allocate(calculated(inp%n_params))
+    calculated = .false.
     X = 0_dp
 
     !timing2<<<<<<<<<<<<<<<<<<<<
@@ -213,19 +223,11 @@ subroutine linres_k(k,model,inp,X,times,normal)
     endif
     !timing2>>>>>>>>>>>>>>>>>>>>
 
-    allocate(atoms(n_projs))
-    if (inp%n_projs == 0) then
-        !if there is no projection, we set it to 0, which means total
-        atoms(1) = 0
-    else
-        atoms = inp%atoms
-    endif
-
     !for cisp we construct the spin-operator for each projection
-    if (inp%linres == 'cisp') then
+    if ( inp%linres == 'cisp' ) then
 
         !a loop over the atom projections
-        do n=1,n_projs
+        do n=1,inp%params%n_projs
 
             !timing3<<<<<<<<<<<<<<<<<<<<
             if (present(times)) then
@@ -234,7 +236,7 @@ subroutine linres_k(k,model,inp,X,times,normal)
             endif
             !timing3>>>>>>>>>>>>>>>>>>>>
 
-            call model%create_smat(k,smat,atoms(n))
+            call model%create_smat(k,smat,inp%params%projs(n))
 
             !timing3<<<<<<<<<<<<<<<<<<<<
             if (present(times)) then
@@ -267,7 +269,7 @@ subroutine linres_k(k,model,inp,X,times,normal)
     else if (inp%linres == 'cond') then
         !for conductivit the first operator is just the velocity operator
         op1_ele = vk_ele
-    else if (inp%linres == 'she') then
+    else if ( inp%linres == 'she' ) then
         !for SHE the first operator is s*v
 
         !timing3<<<<<<<<<<<<<<<<<<<<
@@ -291,12 +293,12 @@ subroutine linres_k(k,model,inp,X,times,normal)
                 !calculates 1/2 of anticommutator of s and v
                 call gemm(vk(:,:,j),smat(:,:,i),svmat,alpha=dcmplx(0.5_dp),beta=dcmplx(0))
                 call gemm(smat(:,:,i),vk(:,:,j),svmat,alpha=dcmplx(0.5_dp),beta=dcmplx(1))
-                call mat_ele(svmat,Hk,op1_ele(:,:,3*(i-1)+j))
+                call mat_ele(svmat,Hk,op1_ele(:,:,3*(j-1)+i))
             end do
         end do
     endif
 
-    if ( any(inp%formulas == 22) .or. any(inp%formulas == 23)) then
+    if ( any(inp%params%formulas == 22) .or. any(inp%params%formulas == 23)) then
         call model%create_vk_dk(k,vk_dk)
         allocate(vk_dk_ele(n_wann,n_wann,3,3))
         do i=1,3
@@ -314,39 +316,67 @@ subroutine linres_k(k,model,inp,X,times,normal)
     !timing5>>>>>>>>>>>>>>>>>>>>
 
     !a loop over all the formulas
-    do m=1,inp%n_fors
+    do l=1,inp%n_params
+        var = inp%params%get(l)
+        formula = inp%params%formulas(var(1))
+        !formula = inp%params%formula(l)
+        Ef = inp%params%Efs(var(2))
+        !Ef = inp%params%Ef(l)
+        gam_l = var(3)
+        gam = inp%params%gammas(gam_l)
+        !gam = inp%params%gamma(l)
+        atom = inp%params%proj(l)
+
+        !calculate only if this hasn't been previously calculated
+        if (calculated(l)) cycle
+        
         !for this formula, the gamma dependence is 1/Gamma so we don't have to calculate for
         !all gammas
-        do q=1,nEf
-            if ( inp%formulas(m) == 1 ) then
-                X(:,:,1,q,m) = linres_eval(inp%gam(1),inp%Ef(q),w,op1_ele,vk_ele,inp%formulas(m),inp%eps)
-                do l=2,n_gam
-                    X(:,:,l,q,m) = X(:,:,1,q,m) * inp%gam(1) / inp%gam(l)
-                end do
-
-            else if ( any( inp%formulas(m) == [21,22,23,24] ) ) then
-                if (inp%formulas(m) == 21) then
-                    Xboltz2 = boltzmann2_eval(inp%Ef(q),w,vk_ele,inp%T,inp%formulas(m))
-                endif
-                if ( any( inp%formulas(m) == [22,23] ) ) then
-                    Xboltz2 = boltzmann2_eval(inp%Ef(q),w,vk_ele,inp%T,inp%formulas(m),vk_dk_ele)
-                endif
-                if ( inp%formulas(m) == 24 ) then
-                    if (.not. present(normal)) then
-                        stop 'for calculating formula 24 the normal must be present'
-                    endif
-                    Xboltz2 = boltzmann2_surface_eval(inp%Ef(q),w,vk_ele,inp%T,inp%formulas(m),normal)
-                endif
-                do l=1,n_gam
-                    X(:,:,l,q,m) = reshape(Xboltz2,(/9,3/)) / inp%gam(l)**2
-                end do
-            !for other formulas we loop over gamma
-            else
-                do l=1,n_gam
-                    X(:,:,l,q,m) = linres_eval(inp%gam(l),inp%Ef(q),w,op1_ele,vk_ele,inp%formulas(m),inp%eps)
-                end do
+        if ( any(formula == [1,3]) ) then
+            if (formula == 1) then
+                Xlinres(:,:) = linres_eval(gam,Ef,w,op1_ele,vk_ele,formula,eps=inp%eps)
+            elseif (formula == 3) then
+                Xlinres(:,:) = linres_eval(gam,Ef,w,op1_ele,vk_ele,formula,T=inp%T)
             endif
-        end do
+                !X(:,l) = reshape(Xlinres, [inp%n_X])
+            do i=1,inp%params%n_gammas
+                !All the projections are calculated together so these have to be properly distributed
+                do j=1,inp%params%n_projs
+                    l2 = inp%params%get_r([var(1),var(2),i,j])
+                    X(:,l2) = reshape(Xlinres((j-1)*3+1:(j-1)*3+n_op12,:),[inp%n_X]) * gam / inp%params%gammas(i)
+                    calculated(l2) = .true.
+                end do
+            end do
+
+        !here the gamma dependence is 1/Gamma^2 and the gamma factor is not included in the 
+        !eval function
+        else if ( any( formula == [21,22,23,24] ) ) then
+            if (formula == 21) then
+                Xboltz2 = boltzmann2_eval(Ef,w,op1_ele,vk_ele,inp%T,formula)
+            endif
+            if ( any( formula == [22,23] ) ) then
+                Xboltz2 = boltzmann2_eval(Ef,w,op1_ele,vk_ele,inp%T,formula,vk_dk_ele)
+            endif
+
+            do i=1,inp%params%n_gammas
+                !All the projections are calculated together so these have to be properly distributed
+                do j=1,inp%params%n_projs
+                    l2 = inp%params%get_r([var(1),var(2),i,j])
+                    X(:,l2) = reshape(Xboltz2((j-1)*3+1:(j-1)*3+n_op12,:,:),[inp%n_X]) / inp%params%gammas(i)**2
+                    calculated(l2) = .true.
+                end do
+            end do
+
+        !other formulas need to be calculated separately for each gamma
+        else
+            Xlinres(:,:) = linres_eval(gam,Ef,w,op1_ele,vk_ele,formula,inp%eps)
+            do j=1,inp%params%n_projs
+                l2 = inp%params%get_r([var(1),var(2),var(3),j])
+                X(:,l2) = reshape(Xlinres((j-1)*3+1:(j-1)*3+n_op12,:),[inp%n_X])
+                calculated(l2) = .true.
+            end do
+        endif
+        
     end do
 
     !timing5<<<<<<<<<<<<<<<<<<<<
@@ -365,9 +395,12 @@ subroutine linres_k(k,model,inp,X,times,normal)
 
 end subroutine
 
-function linres_eval(gam,Ef,w,mat1,mat2,formula,eps) result(x)
+function linres_eval(gam,Ef,w,mat1,mat2,formula,eps,T) result(x)
     !--------------------------------------------------------------------------
     !Evaluates the interband linear response formula at point k.
+    !
+    !At this point this evaluates only linear response to electric field
+    !Then units are: C*Ang/eV*[mat1]
     !--------------------------------------------------------------------------
 
     real(dp), intent(in) :: gam
@@ -377,6 +410,7 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,eps) result(x)
     complex(dp), intent(in) :: mat2(:,:,:)
     integer, intent(in) :: formula
     real(dp), intent(in), optional :: eps
+    real(dp), intent(in), optional :: T
 
     real(dp), allocatable :: x(:,:)
 
@@ -385,11 +419,8 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,eps) result(x)
     real(dp) :: f,f2,f3
     complex(dp), allocatable :: vec1(:),vec2(:),vec3(:),vec4(:)
     complex(dp), allocatable :: mat3(:,:)
-    real(dp) :: t(5,2)
     real(dp) :: machine_eps
 
-
-    t(1,1) = mpi_wtime()
     n_wann = size(w)
     allocate(vec1(n_wann**2),vec2(n_wann**2),vec3(n_wann**2),vec4(n_wann**2))
     allocate(mat3(n_wann,n_wann))
@@ -407,11 +438,12 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,eps) result(x)
         do n=1,n_wann
             do i=1,nmat1
                 do j=1,nmat2
-                    x(i,j) = x(i,j) + mat1(n,n,i) * mat2(n,n,j) * eps / ( eps**2 + (w(n)-Ef)**2 ) / pi
+                    !Representing the delta function, using the Poisson kernel
+                    x(i,j) = x(i,j) + mat1(n,n,i) * mat2(n,n,j) * (-eps / ( eps**2 + (w(n)-Ef)**2 ) / pi)
                 end do
             end do
         end do
-        x = x * (-eele) * hbar / (2*gam)
+        x = x * (eele) * hbar / (2*gam)
 
     elseif (formula == 2) then
         do n=1,n_wann
@@ -419,12 +451,24 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,eps) result(x)
                 f = gam**2 / ( ((Ef-w(n))**2 + gam**2) * ((Ef-w(m))**2 + gam**2) )
                 do i=1,nmat1
                     do j=1,nmat2
-                        x(i,j) = x(i,j) + dble(mat1(n,m,i)*mat2(m,n,j)) * f
+                        x(i,j) = x(i,j) + dble(mat1(n,m,i)*mat2(m,n,j)) * (-f)
                     end do
                 end do
             end do
         end do
-        x = x * (-eele)*hbar/pi
+        x = x * (eele)*hbar/pi
+
+    elseif (formula == 3) then
+        if (.not. present(T)) stop 'you must provide T'
+        do n=1,n_wann
+            f = Fermi_Dirac_d1(w(n),Ef,T)
+            do i=1,nmat1
+                do j=1,nmat2
+                    x(i,j) = x(i,j) + mat1(n,n,i) * mat2(n,n,j) * f
+                end do
+            end do
+        end do
+        x = x * (eele) * hbar / (2*gam)
 
     elseif (formula == 11) then
         do n=1,n_wann
@@ -473,38 +517,41 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,eps) result(x)
 
 end function
 
-recursive function boltzmann2_eval(Ef,w,vmat,T,formula,vdkmat) result(x)
+recursive function boltzmann2_eval(Ef,w,mat1,vmat,T,formula,vdkmat) result(x)
+    !--------------------------------------------------------------------------
+    !Evaluates second-order Boltzmann formula
+    !
+    !THe output has units of C^2*Ang^2/(eV)^2*[mat1]
+    !--------------------------------------------------------------------------
 
     real(dp), intent(in) :: Ef
     real(dp), intent(in) :: w(:)
+    complex(dp), intent(in) :: mat1(:,:,:)
     complex(dp), intent(in) :: vmat(:,:,:)
     real(dp), intent(in) :: T
     integer, intent(in) :: formula
     complex(dp), intent(in), optional :: vdkmat(:,:,:,:)
 
-    real(dp) :: x(3,3,3)
+    real(dp), allocatable :: x(:,:,:)
 
     integer :: i,j,k,n,m,n_wann
     real(dp) :: f,kT
     real(dp) :: machine_eps
+    integer :: nmat1
 
     n_wann = size(w)
+    nmat1 = size(mat1,3)
+    allocate(x(nmat1,3,3))
     x = 0_dp
 
-    kT = kB * T
     if (formula == 21) then
 
         do n=1,n_wann
-            if ( abs( (w(n) - Ef) / kT ) > 50 ) then
-                f = 0._dp
-            else
-                f = 1 / kT**2 *  2 * ( 1 + exp( (w(n) - Ef) / kT ) )**(-3) * exp(  2*(w(n) - Ef) / kT) - &
-                    1 / kT**2 * ( 1 + exp( (w(n) - Ef) / kT ) )**(-2) * exp(  (w(n) - Ef) / kT) 
-            endif
-            do i=1,3
+            f = Fermi_Dirac_d2(w(n),Ef,T)
+            do i=1,nmat1
                 do j=1,3
                     do k=1,3
-                        x(i,j,k) = x(i,j,k) + vmat(n,n,i) * vmat(n,n,j) * vmat(n,n,k) * f
+                        x(i,j,k) = x(i,j,k) + mat1(n,n,i) * vmat(n,n,j) * vmat(n,n,k) * f
                     end do
                 end do
             end do
@@ -518,20 +565,16 @@ recursive function boltzmann2_eval(Ef,w,vmat,T,formula,vdkmat) result(x)
             stop 'vdkmat must be present for formula 22'
         end if
         do n=1,n_wann
-            if ( abs( (w(n) - Ef) / kT ) > 50 ) then
-                f = 0._dp
-            else
-                f = -1 / kT / (1 + exp( (w(n) - Ef) / kT ))**(2) * exp( (w(n) - Ef) / kT )
-            endif
-            do i=1,3
+            f = Fermi_Dirac_d1(w(n),Ef,T)
+            do i=1,nmat1
                 do j=1,3
                     do k=1,3
-                        x(i,j,k) = x(i,j,k) + vmat(n,n,i) * vdkmat(n,n,j,k) * f 
+                        x(i,j,k) = x(i,j,k) + mat1(n,n,i) * vdkmat(n,n,j,k) * f 
                         do m=1,n_wann
                             if  (n /= m) then
                                !we have to get rid of degenerate states, otherwise this would diverge
                                 if ( abs(w(n)-w(m)) / abs(w(n)+w(m)) > 1000 * machine_eps ) then
-                                    x(i,j,k) = x(i,j,k) + vmat(n,n,i) * 2 * dble(vmat(n,m,j)*vmat(m,n,k)) / (w(n)-w(m)) * f
+                                    x(i,j,k) = x(i,j,k) + mat1(n,n,i) * 2 * dble(vmat(n,m,j)*vmat(m,n,k)) / (w(n)-w(m)) * f
                                 end if 
                             end if
                         end do
@@ -540,21 +583,26 @@ recursive function boltzmann2_eval(Ef,w,vmat,T,formula,vdkmat) result(x)
             end do
         end do
     elseif (formula == 23) then
-        x = boltzmann2_eval(Ef,w,vmat,T,21) + boltzmann2_eval(Ef,w,vmat,T,22,vdkmat) 
+        x = boltzmann2_eval(Ef,w,mat1,vmat,T,21) + boltzmann2_eval(Ef,w,mat1,vmat,T,22,vdkmat) 
     elseif (formula /= 0) then
         stop 'wrong formula switch'
     endif
 
     if (any(formula == [21,22])) then
         !prefactors
-        x = eele**3 * ( hbar / 2 )**2 * x 
+        x = eele**2 * ( hbar / 2 )**2 * x 
         !units (so that the output is in 1/(Omega*V))
-        x = x / eV**2
+        !x = eele**3 * ( hbar / 2 )**2 * x 
+        !x = x / eV**2
     endif
 
 end function
 
 function boltzmann2_surface_eval(Ef,w,vmat,T,formula,normal) result(x)
+    !--------------------------------------------------------------------------
+    !Evaluates second-order Boltzmann formula at boundaries of Brillouin zone
+    !Not used anywhere right now.
+    !--------------------------------------------------------------------------
 
     real(dp), intent(in) :: Ef
     real(dp), intent(in) :: w(:)
@@ -598,7 +646,6 @@ function boltzmann2_surface_eval(Ef,w,vmat,T,formula,normal) result(x)
     x = x / eV**2
 
 end function
-
 
 function inter_eval2(gam,Ef,w,mat1,mat2) result(x)
     !--------------------------------------------------------------------------

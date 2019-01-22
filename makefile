@@ -4,7 +4,7 @@ json_fortran_path = /home/zeleznyj/bin/json-fortran/lib
 link = ${MKLROOT}/lib/intel64/libmkl_blas95_lp64.a ${MKLROOT}/lib/intel64/libmkl_lapack95_lp64.a -Wl,--start-group ${MKLROOT}/lib/intel64/libmkl_intel_lp64.a ${MKLROOT}/lib/intel64/libmkl_core.a ${MKLROOT}/lib/intel64/libmkl_sequential.a ${MKLROOT}/lib/intel64/libmkl_core.a -Wl,--end-group -lpthread -lm -ldl $(json_fortran_path)/libjsonfortran.a
 compile =  -I${MKLROOT}/include/intel64/lp64 -I${MKLROOT}/include  -I$(json_fortran_path)/mod
 
-objects = constants.o input.o funcs.o generic_model.o wann_model.o tb_model.o fplo_model.o Rashba_model.o eval_k.o k_integrate.o
+objects = constants.o input.o funcs.o k_integrate.o generic_model.o wann_model.o tb_model.o fplo_model.o Rashba_model.o eval_k.o
 
 DEBUG ?= 0
 ifeq ($(DEBUG),1)
@@ -12,12 +12,20 @@ ifeq ($(DEBUG),1)
 else ifeq ($(DEBUG),0)
     opt = -O3
 else ifeq ($(DEBUG),2)
-    opt = -O3 -g
+    opt = -O3 -qopt-report
+endif
+
+MIC ?= 0
+ifeq ($(MIC),1)
+    opt += -mmic
 endif
 
 f90comp = mpiifort
 
 linres.x: $(objects) linres.o
+	$(f90comp) -o linres.x $(objects) linres.o $(opt) $(link)
+
+linres-mic.x: $(objects) linres.o
 	$(f90comp) -o linres.x $(objects) linres.o $(opt) $(link)
 
 bands.x: $(objects) bands.o

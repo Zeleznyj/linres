@@ -21,6 +21,7 @@ Examples:
 import numpy as np
 import xarray as xr
 import itertools
+from collections import OrderedDict
 
 def read_result(dire='.',fil='linres_out'):
     dire + '/' + fil
@@ -41,9 +42,75 @@ def read_result(dire='.',fil='linres_out'):
         return result_0_1_0(dire,fil)
     elif vs[0] == 0 and vs[1] >= 2 and vs[1] <= 4 and vs[2] == 0:
         return result_0_2_0(dire,fil)
-    else:
+    elif vs[0] == 0 and vs[1] >= 2 and vs[1] <= 4 and vs[2] <= 12:
         res = result(dire,fil)
         return res.get_xarray()
+    else:
+        return read_new(dire=dire,fil=fil)
+
+def read_new(dire='.',fil='linres_out',empty_projs=False):
+    with open(dire + '/' + fil) as f:
+        lines = f.readlines()
+
+    params = OrderedDict()
+    start = False
+    start_pranges = False
+    start_X = False
+    popped = []
+    for i,line in enumerate(lines):
+        if 'Unformatted output' in line:
+            start = True
+            continue
+        if start:
+            if 'rank' in line:
+                rank = int(lines[i+1])
+            if 'Parameter ranges' in line:
+                start_pranges = True
+                continue
+            if start_pranges:
+                if ':' in line:
+                    if 'Param:' in line:
+                        start_pranges = False
+                        start_X = True
+                        if len(params['Projection']) == 1:
+                            if not empty_projs:
+                                for i,p in enumerate(params):
+                                    if p == 'Projection':
+                                        popped.append(i)
+                                params.pop('Projection')
+                        n_params = len(params)
+                        param_lens = [len(params[param]) for param in params]
+                        param_lens += [3]*rank
+                        X = np.zeros(param_lens)
+                    else:
+                        params[line.strip().rstrip(':')] = []
+                else:
+                    ls = line.strip()
+                    try:
+                        val = int(ls)
+                    except:
+                        val = float(ls)
+                    params[next(reversed(params))].append(val)
+            if start_X:
+                if 'Param:' in line:
+                    X_p = np.zeros(3**rank)
+                    ind = line.strip().lstrip('Param:').split()
+                    ind = [int(i)-1 for i in ind]
+                    for i in popped:
+                        ind.pop(i)
+                    ind2 = 0
+                else:
+                    X_p[ind2] = float(line.strip())
+                    if ind2 == 3**rank - 1: 
+                        ind3 = tuple(ind)+(Ellipsis,)
+                        X[ind3] = np.reshape(X_p,(3,)*rank,order='F')
+                    ind2 += 1
+
+    coords = params.values()+[range(3)]*rank
+    dims = params.keys() + ['dim'+str(i+1) for i in range(rank)]
+    Xa = xr.DataArray(X,coords=coords,dims=dims)
+
+    return Xa
 
 class result:
     def __init__(self,dire='.',fil='linres_out'):
@@ -179,10 +246,15 @@ class result:
         for line in lines:
             if 'Calculation' in line:
                 calc = line.split(':')[1].rstrip()
+            if 'Order' in line:
+                order = int(line.split(':')[1].rstrip())
             if 'nk:' in line:
                 nks = line.split(':')[1].split()
                 for nk in nks:
                     nk = int(nk)
+
+        if calc == 'cond' and order == 2:
+            calc = 'cond2'
 
         return calc,nks
 
