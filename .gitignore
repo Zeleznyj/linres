@@ -9,3 +9,6 @@
 makefile_*
 test/*
 wiki/*
+tests/out
+.fuse_hidden*
+.nfs*
