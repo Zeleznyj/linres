@@ -17,8 +17,8 @@ use fplo_model_mod
 implicit none
 
 integer :: i,j,l,m,n,o,q,r,l2,par(4)
-real(dp), allocatable :: X(:,:)
-real(dp), allocatable :: Xtot(:,:)
+real(dp), allocatable :: X(:,:), X_t(:,:)
+real(dp), allocatable :: Xtot(:,:), Xtot_t(:,:)
 real(dp) :: t1,t2,t3,t4
 real(dp) :: times(10,2)
 integer :: ierr,rank,ntasks
@@ -45,6 +45,17 @@ if (rank == 0) then
 endif
 call mpi_comm_size(mpi_comm_world,ntasks,ierr)
 
+!------------------------
+!mpi communication test
+allocate(X_t(9,10),Xtot_t(9,10))
+Xtot_t = rank
+call mpi_reduce(X_t,Xtot_t,9*10,mpi_double_precision,mpi_sum,0,mpi_comm_world,ierr)
+if (rank == 0) then 
+    write(*,*) 'communication ok'
+endif
+!------------------------
+
+
 call read_input(inp)
 
 if (rank == 0) then 
@@ -68,6 +79,7 @@ else
     stop 'wrong model type in input'
 endif
 call model%init()
+
 
 call model%get_latt_vecs(latt_vecs)
 

@@ -11,6 +11,9 @@ dest = sys.argv[1]
 key = sys.argv[2]
 val = sys.argv[3]
 
-val_obj = json.loads(val)
+try:
+    val_c = json.loads(val) 
+except:
+    val_c = val
 
-json_modify(dest,key,val_obj)
+json_modify(dest,key,val_c)
