@@ -370,7 +370,7 @@ class result:
         out = xr.DataArray(X,coords=coords,dims=dims_all)
         return out
 
-class result:
+class result_old:
     def __init__(self,dire='.',fil='linres_out'):
         """
         Reads the result.
@@ -439,17 +439,30 @@ class result:
             if 'Unformatted output:' in lines[i]:
                 start = i+1
 
-        for i in range(start,len(lines)):
-            linc = lines[i].split()
+        if len(lines[start].split()) < 6:
+            lines2 = []
+            for i in range(start,len(lines)):
+                if (i-start) % 2 == 0:
+                    lines2.append(lines[i]) 
+                else:
+                    lines2[-1] = lines2[-1].split() + lines[i].split()
+        else:
+            lines2 = []
+            for i in range(start,len(lines)):
+                lines2.append(lines[start:-1].split())
+
+        for i in range(len(lines2)):
+            linc = lines2[i]
+            
              
             for j in [0,1,4]:
                 linc[j] = int(linc[j])
             for j in [2,3,5]:
                 linc[j] = float(linc[j])
 
-            lines[i]=linc
+            lines2[i]=linc
 
-        return lines[start:]
+        return lines2
 
     def read_input(self):
 
@@ -457,15 +470,17 @@ class result:
             lines = f.readlines()
 
         for i in range(len(lines)):
-            if 'Input parameters:' in lines[i]:
+            if 'Input parameters' in lines[i]:
                 start = i+1
 
-        for line in lines:
+        for i in range(start,len(lines)):
+            line = lines[i]
             if 'Calculation' in line:
                 calc = line.split(':')[1].rstrip()
             if 'nk' in line:
                 nks = line.split(':')[1].split()
                 for nk in nks:
+                    print nk
                     nk = int(nk)
 
         return calc,nks
@@ -494,7 +509,7 @@ class result:
 
         if calc == 'cisp' or calc == 'cond':
             X = np.zeros((3,3))
-        if calc == 'she':
+        if calc == 'she' or calc == 'cond2':
             X = np.zeros((3,3,3))
 
         lines = self.output
