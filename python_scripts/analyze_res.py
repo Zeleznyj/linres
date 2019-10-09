@@ -50,9 +50,12 @@ def read_result(dire='.',fil='linres_out'):
     else:
         return read_new(dire=dire,fil=fil)
 
-def read_new(dire='.',fil='linres_out',empty_projs=False):
-    with open(dire + '/' + fil) as f:
-        lines = f.readlines()
+def read_new(content=None,dire='.',fil='linres_out',empty_projs=False):
+    if content is not None:
+        lines = content
+    else:
+        with open(dire + '/' + fil) as f:
+            lines = f.readlines()
 
     params = OrderedDict()
     start = False
