@@ -8,10 +8,10 @@ linres=../../../linres.x
 testdir=.
 
 #folder in which the output is saved
-outdir=./out
+outdir=./test_run
 
 #mpicommand="mpirun -bind-to core"
-mpicommand="mpirun -n 24"
+mpicommand="mpirun -n 14"
 #----------------------------------------
 
 if [ $# -eq 0 ]; then
@@ -57,5 +57,13 @@ if [ $calc = "all" ] || [ $calc = "NiMnSb" ]; then
     $mpicommand $linres -i input_cond2_FPLO.json > ../../$outdir/NiMnSb/cond2_out_FPLO
 
     $mpicommand $linres -i input_she2_FPLO.json > ../../$outdir/NiMnSb/she2_out_FPLO
+
+    $linres -i input_k_resolved_FPLO_2d.json 
+    mv k_resolved.out ../../$outdir/NiMnSb/k_resolved_2d_out.out
+    mv k_resolved.spec ../../$outdir/NiMnSb/k_resolved_2d_out.spec
+    $linres -i input_k_resolved_FPLO_3d.json
+    mv k_resolved_3d.out ../../$outdir/NiMnSb/k_resolved_3d_out.out
+    mv k_resolved_3d.spec ../../$outdir/NiMnSb/k_resolved_3d_out.spec
+
     
 fi

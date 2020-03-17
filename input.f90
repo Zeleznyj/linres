@@ -78,14 +78,24 @@ type params_type
         procedure :: get_r
 end type
 
+type k_resolved_type
+   integer :: d
+   integer :: normal
+   real(dp) :: k_fixed
+   character(len=:), allocatable :: output_file
+
+end type
+
 type input_type
     !These are variables that have to be specified as an input
     character(len=:), allocatable :: linres
     character(len=:), allocatable :: model
+    character(len=:), allocatable :: mode
     integer :: nk(3)
     real(dp) :: eps
     real(dp) :: T
     type(params_type) :: params
+    type(k_resolved_type) :: k_resolved_input
 
     !these variables are derived from the previous variables and 
     !don't have to be specified as an input
@@ -215,6 +225,9 @@ subroutine read_input(inp)
     call json%get('model.model_type',inp%model,found)
     if (.not. found) inp%model = 'None'
 
+    call json%get('calculation.mode',inp%mode,found)
+    if (.not. found) inp%mode = 'response'
+
     !read the k-points
     !can take either nk, [nk] or [nk,nk,nk] as input
     call json%get('calculation.nk',nk,found)
@@ -335,6 +348,27 @@ subroutine read_input(inp)
     else
         call inp%params%init(formulas,Efs2,gammas)
     endif
+
+    if (inp%mode == 'k_resolved') then
+
+        call json%get('calculation.k_resolved.output_file',inp%k_resolved_input%output_file,found)
+        if (.not. found) inp%k_resolved_input%output_file = 'k_resolved'
+
+        call json%get('calculation.k_resolved.dimension',inp%k_resolved_input%d,found)
+        if (.not. found) inp%k_resolved_input%d = 3
+
+        if (inp%k_resolved_input%d == 2) then
+
+            call json%get('calculation.k_resolved.normal',inp%k_resolved_input%normal,found)
+            if (.not. found) stop 'When k_resolved.dimension=2 you must specify k_resolved.normal'
+
+            call json%get('calculation.k_resolved.k_fixed',inp%k_resolved_input%k_fixed,found)
+            if (.not. found) stop 'When k_resolved.dimension=2 you must specify k_resolved.k_fixed'
+
+        endif 
+    endif
+
+
     call inp%def_derived_vars()
     call inp%test()
 
@@ -691,6 +725,18 @@ function get_formula_order(n_for) result(order)
 
     if (any(n_for == [21,22,23])) order = 2
 
+end function
+
+function get_tensor_rank(inp) result(rank)
+    type(input_type), intent(in) :: inp
+    integer :: rank
+
+    if (inp%linres == 'cisp' .or. inp%linres == 'cond') then
+        rank = 1
+    elseif (inp%linres == 'she') then
+        rank = 2
+    endif
+    rank = rank + inp%order
 end function
 
 end module

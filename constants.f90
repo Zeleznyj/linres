@@ -1,6 +1,8 @@
 module constants
 implicit none
 
+character(len=10), parameter :: version = '0.4.14'
+
 !constants, units, etc
 integer, parameter :: dp=kind(0.d0)
 real(dp),  parameter :: pi  = 4 * atan (1.0_dp)

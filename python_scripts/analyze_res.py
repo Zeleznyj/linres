@@ -120,6 +120,38 @@ def read_new(content=None,dire='.',fil='linres_out',empty_projs=False):
 
     return Xa
 
+def read_k_resolved(path):
+    spec_path = path.replace('.out','.spec')
+    with open(spec_path) as f:
+        lines = f.readlines()
+
+    for line in lines:
+        if 'Shape:' in line:
+            shape = line.split()[1:]
+            shape = [int(x) for x in shape]
+        if 'Tensor rank:' in line:
+            rank = int(line.split(':')[1])
+        if 'k-dimension:' in line:
+            kdim = int(line.split(':')[1])
+
+    shape2 = list(shape)
+    shape2[-2:-2] = [3]*rank
+    shape2.pop(-2)
+
+    X = np.fromfile(path,np.float64)
+    Xr = np.reshape(X,shape2,order='F')
+
+    ks =['k1','k2','k3']
+    ks = ks[0:kdim]
+
+    dims = ks + ['dim'+str(i+1) for i in range(rank)] + ['param']
+    coords = []
+    for i in range(len(shape2)):
+        coords.append((dims[i],range(shape2[i])))
+
+    Xa = xr.DataArray(Xr,dims=dims,coords=coords)
+    return Xa
+
 class result:
     def __init__(self,dire='.',fil='linres_out'):
         """

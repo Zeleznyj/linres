@@ -1,0 +1,23 @@
+{
+  "calculation": {
+    "calc": "cond", 
+    "mode": "k_resolved",
+    "nk": 20, 
+    "gammas": 0.1, 
+    "fermi": -2.4, 
+    "formulas": [ 1, 2, 3, 11, 12 ],
+    "epsilon": 0.01, 
+    "temperature": 300,
+    "k_resolved": {
+        "output_file": "k_resolved_3d",
+        "dimension": 3
+    }
+  }, 
+  "model": {
+    "model_type": "fplo", 
+    "fplo": {
+      "quantization_axis": [ 0, 0, 1 ],
+      "hamiltonian_file": "+hamdata"
+    }
+  }
+}

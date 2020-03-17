@@ -3,11 +3,12 @@ from os import listdir
 from os.path import isfile, join
 import itertools
 import numpy as np
+from numpy.linalg import norm
 import argparse
 import re
 
 sys.path.append('../../python_scripts')
-from analyze_res import read_result
+from analyze_res import read_result, read_k_resolved
 from zero_values import Calc,is_zero
 
 def is_ok(val,typ):
@@ -29,6 +30,8 @@ def clean_files(files):
         if re.match('^\..+',f):
             include = False
         if not 'out' in f:
+            include = False
+        if '.spec' in f:
             include = False
         if include:
             f_out.append(f)
@@ -56,7 +59,14 @@ for material in materials:
     ref_files = clean_files(ref_files)
     out_files = [f for f in listdir(outdir+material) if isfile(join(outdir+material, f))]
     out_files = clean_files(out_files)
+    out_files_normal = []
+    out_files_k_resolved = []
     for f in out_files:
+        if 'k_resolved' in f:
+            out_files_k_resolved.append(f)
+        else:
+            out_files_normal.append(f)
+    for f in out_files_normal:
         if 'cond_' in f:
             calc_typ = 'cond'
         elif 'she_' in f:
@@ -78,13 +88,15 @@ for material in materials:
             continue
         try:
             res_ref = read_result(dire=refdir+material,fil=f)
-        except:
+        except Exception as e:
             print 'WARNING: problem with reading result from reference file {0}'.format(f)
+            print(e)
             continue
         try:
             res = read_result(dire=outdir+material,fil=f)
-        except:
+        except Exception as e:
             print 'WARNING: problem with reading result from output file {0}'.format(f)
+            print(e)
             continue
 
         dims = [res[dim].values for dim in res.dims]
@@ -163,6 +175,31 @@ for material in materials:
             print 'maximum relative difference for nonzero values: {0}'.format(ok)
         else:
             print 'maximum relative difference for nonzero values: EMPTY'
+
+    for f in out_files_k_resolved:
+        try:
+            X_ref = read_k_resolved(refdir+material+'/'+f)
+        except Exception as e:
+            print 'WARNING: problem with reading result from reference file {0}'.format(f)
+            print(e)
+            continue
+        try:
+            X_out = read_k_resolved(outdir+material+'/'+f)
+        except Exception as e:
+            print 'WARNING: problem with reading result from output file {0}'.format(f)
+            print(e)
+            continue
+        rel_dif = (norm(X_ref) - norm(X_out)) / norm(X_ref)
+        ok = is_ok(rel_dif,0)
+        oks.append(ok)
+        print('')
+        print('FILE: {}'.format(f))
+        print('relative difference: {0}'.format(ok))
+        if verbosity > 0:
+            print('Reference norm: ', norm(X_ref))
+            print('Output norm: ', norm(X_out))
+            print('Relative difference: ',rel_dif)
+
 
 if set(oks) == set(['OK']):
     print 'ALL TESTS OK!'

@@ -2,7 +2,6 @@
 modes = release debug
 
 [common-variables]
-${MKLROOT}=/apps/all/imkl/2018.1.163-iimpi-2018a/mkl
 $opt = -O3
 $debug = -warn all -check all -traceback -g -debug extended  -check bounds -fp-stack-check -gen-interfaces -warn interfaces
 
@@ -21,5 +20,5 @@ libs =  ${MKLROOT}/lib/intel64/libmkl_blas95_lp64.a ${MKLROOT}/lib/intel64/libmk
 
 [debug]
 template = template
-cflags = -c -I${MKLROOT}/include/intel64/lp64 -I${MKLROOT}/include $opt
+cflags = -c -I${MKLROOT}/include/intel64/lp64 -I${MKLROOT}/include $debug
 libs =  ${MKLROOT}/lib/intel64/libmkl_blas95_lp64.a ${MKLROOT}/lib/intel64/libmkl_lapack95_lp64.a -Wl,--start-group ${MKLROOT}/lib/intel64/libmkl_intel_lp64.a ${MKLROOT}/lib/intel64/libmkl_core.a ${MKLROOT}/lib/intel64/libmkl_sequential.a ${MKLROOT}/lib/intel64/libmkl_core.a -Wl,--end-group -lpthread -lm -ldl $debug
