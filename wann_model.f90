@@ -11,9 +11,10 @@ module wann_model_mod
 
 use generic_model
 use constants
-use input
+use input, only: read_structure, parse_input, json_get_matrix, projs_type
 use blas95
 use mpi
+use json_module
 
 implicit none
 
@@ -25,7 +26,7 @@ type, extends (gen_model) :: wann_model
     complex(dp), allocatable :: Hr(:,:,:)
 
     logical :: use_x
-    character(len=100) :: wann_prefix
+    character(len=:), allocatable :: wann_prefix
 
     real(dp), allocatable :: pos(:,:)
     complex(dp), allocatable :: vr(:,:,:,:)
@@ -37,17 +38,21 @@ type, extends (gen_model) :: wann_model
     logical :: projs_defined
     logical, allocatable :: smat_is_calculated(:)
     complex(dp), allocatable :: smat_calc(:,:,:,:)
+    real(dp) :: latt_vecs(3,3)
 
     contains
         procedure :: init
         procedure :: create_smat
         procedure :: create_Hk
         procedure :: create_vk
+        procedure :: create_vk_dk
         procedure :: def_projs
         procedure, private :: read_pos
         procedure, private :: create_vr
         procedure, private :: find_r
         procedure, private :: read_smat_r
+        procedure, private :: read_wann_input
+        procedure, private :: read_wann_ham
 end type
 
 contains
@@ -76,6 +81,134 @@ subroutine read_pos(self)
     do i=1,self%n_orb
         read(u,*) self%pos(:,i)
     end do
+
+end subroutine
+
+subroutine read_wann_input(self)
+
+    class(wann_model) :: self
+    
+    type(json_file) :: json
+    logical :: found,found2
+    character(len=:), allocatable :: variable_path
+    real(dp) :: rot_angle_t
+    real(dp), allocatable :: rot_axis_t(:)
+    character(len=:), allocatable :: centers_unit
+
+    json = parse_input()
+
+    call json%get('model.wann.prefix',self%wann_prefix,found)
+    if (.not. found) stop 'model.wann.prefix missing'
+
+    call json%get('model.wann.f_type',self%f_type,found)
+    if (.not. found) then
+        stop 'model.wannier.f_type not present in the input file'
+    endif
+    if (self%f_type < 0) then
+        self%use_x = .true.
+    else 
+        self%use_x = .false.
+    end if
+
+    call json%get('model.wann.s_type',self%s_type,found)
+    if (.not. found) then
+        stop 'model.wannier.s_type not present in the input file'
+    endif
+
+    if ( self%f_type > 0) then
+
+        variable_path = 'model.wann.centers'
+        call json_get_matrix(json,variable_path,self%pos,found,trans=.true.)
+        if (.not. found) stop 'model.wann.centers are missing or incorrect format'
+        if (size(self%pos,1) /= 3) stop 'wrong dimension of the model.wann.centers'
+
+        call json%get('model.wann.centers_unit',centers_unit,found)
+        if (found) then
+            if (centers_unit == 'a.u.') then
+                self%pos = self%pos * bohr
+            elseif (centers_unit /= 'ang') then
+                stop 'Unrecognized centers_unit, only "a.u." and "ang" allowed' 
+            endif
+        endif
+    
+    endif
+
+
+    call json%get('model.wann.s_rot_angle',rot_angle_t,found)
+    call json%get('model.wann.s_rot_axis',rot_axis_t,found2)
+    if ( (found .and. (.not. found2) ) .or. (found2 .and. (.not. found)) ) then
+        stop 'When model.wannier.s_rot_angle is pressent then also s_rot_axis must be present and vice versa'
+    endif
+    if (found) then
+        self%s_rot_angle = pi * rot_angle_t
+        if (size(rot_axis_t) /= 3) then
+            stop 'wrong model.wannier.s_rot_axis dimension'
+        endif
+        self%s_rot_axis = rot_axis_t
+    endif
+
+    if (.not. found) then
+        self%s_rot_angle = 0._dp
+        self%s_rot_axis = 0._dp
+    endif
+
+end subroutine
+
+subroutine read_wann_ham(self)
+
+    class(wann_model) :: self
+
+    integer :: i,u,n_wann,nl,r_i,stat
+    integer :: orb1,orb2
+    real(dp) :: val(2)
+    integer :: r(3),r_curr(3)
+    character(len=:), allocatable :: Hr_file
+
+    Hr_file = trim(self%wann_prefix) // '_hr.dat'
+    open(newunit=u, file=Hr_file, status='old')
+
+    read(u,*) 
+    read(u,*) self%n_orb
+    read(u,*) self%n_r
+
+    n_wann = self%n_orb
+
+    allocate(self%r_deg(self%n_r))
+    allocate(self%rpts(3,self%n_r))
+    allocate(self%Hr(self%n_r,n_wann,n_wann))
+
+    self%Hr = 0._dp
+
+    !read the degeneracies of the Wigner-Seitz grid points
+    nl = self%n_r/15
+    do i=1,nl
+        read(u,*) self%r_deg(1+(i-1)*15:i*15)
+    end do
+    read(u,*) self%r_deg(nl*15+1:self%n_r)
+
+    r_i = 0
+    !reads the actual Hamiltonian and makes a list of all positions
+    do 
+        read(u,*,iostat=stat) r(:), orb1, orb2, val(:)
+        if (stat /= 0) exit
+
+        if (r_i == 0) then 
+            r_i = 1
+            r_curr = r
+            self%rpts(:,r_i) = r
+        endif 
+
+        if (.not. all(r == r_curr)) then
+            r_i = r_i + 1
+            self%rpts(:,r_i) = r
+            r_curr = r
+        endif
+
+        self%Hr(r_i,orb1,orb2) = dcmplx(val(1),val(2))
+
+    end do
+
+    close(u)
 
 end subroutine
 
@@ -128,94 +261,23 @@ subroutine init(self)
 
     class(wann_model) :: self
 
-    integer :: u,k
-    integer :: i
-    integer :: nl
-    integer :: stat
     integer :: n_wann
-    integer :: r(3),r_curr(3)
-    integer :: r_i
-    integer :: orb1,orb2
-    real(dp) :: val(2),rot_angle_t
-    integer :: ux
     integer :: rank,ierr
-    logical :: ex
-    character(len=105) :: Hr_file
 
     self%projs_defined = .false.
 
-    inquire(file='input_wann',exist=ex)
-    if (ex) then
-        open(newunit=k, file='input_wann', status='old')
+    call self%read_wann_input()
 
-        read(k,*) self%wann_prefix
-        read(k,*) ux
-        if (ux < 0) then
-            self%use_x = .true.
-        else 
-            self%use_x = .false.
-        end if
-        self%f_type = ux
-        read(k,*) self%s_type
-        read(k,*) rot_angle_t, self%s_rot_axis
-        self%s_rot_angle = pi * rot_angle_t
-    else
-        self%f_type = 0
-        write(*,*) 'WARNING: input_wann file not present!'
-        write(*,*) 'setting f_type to 0'
-        write(*,*) 'this is in many cases accurate, but can cause problems'
-        self%wann_prefix = 'wannier90'
-    end if
+    call self%read_wann_ham()
 
-    Hr_file = trim(self%wann_prefix) // '_hr.dat'
-    open(newunit=u, file=Hr_file, status='old')
-
-    read(u,*) 
-    read(u,*) self%n_orb
-    read(u,*) self%n_r
-
-    if (self%f_type > 0) then
-        call self%read_pos()
-    end if
+    call self%get_latt_vecs(self%latt_vecs)
 
     n_wann = self%n_orb
 
-    allocate(self%r_deg(self%n_r))
-    allocate(self%rpts(3,self%n_r))
-    allocate(self%Hr(self%n_r,n_wann,n_wann))
-
-    self%Hr = 0._dp
-
-    !read the degeneracies of the Wigner-Seitz grid points
-    nl = self%n_r/15
-    do i=1,nl
-        read(u,*) self%r_deg(1+(i-1)*15:i*15)
-    end do
-    read(u,*) self%r_deg(nl*15+1:self%n_r)
-
-    r_i = 0
-    !reads the actual Hamiltonian and makes a list of all positions
-    do 
-        read(u,*,iostat=stat) r(:), orb1, orb2, val(:)
-        if (stat /= 0) exit
-
-        if (r_i == 0) then 
-            r_i = 1
-            r_curr = r
-            self%rpts(:,r_i) = r
-        endif 
-
-        if (.not. all(r == r_curr)) then
-            r_i = r_i + 1
-            self%rpts(:,r_i) = r
-            r_curr = r
-        endif
-
-        self%Hr(r_i,orb1,orb2) = cmplx(val(1),val(2))
-
-    end do
-
-    close(k)
+    !check if we have the correct number of wannier centers
+    if ( self%f_type > 0) then
+        if (size(self%pos,2) /= n_wann) stop 'wrong dimension of the wann.centers'
+    endif
 
     if (self%use_x) then
         call mpi_comm_rank(mpi_comm_world,rank,ierr)
@@ -227,8 +289,6 @@ subroutine init(self)
         end if
         call mpi_bcast(self%vr,3*self%n_r*self%n_orb*self%n_orb,mpi_double_complex,0,mpi_comm_world,ierr)
     end if
-
-    close(u)
 
     if ( self%s_type == -1) then
         call self%read_smat_r()
@@ -275,7 +335,7 @@ subroutine create_Hk(self,k,Hk)
 
     allocate(exps_vec(n_r))
 
-    call read_structure(latt_vecs)
+    latt_vecs = self%latt_vecs
 
     !to speed up the calculation we first calculate exp(i*k*R) and then calculate the fourrier
     !transform as a dot product
@@ -284,7 +344,8 @@ subroutine create_Hk(self,k,Hk)
         r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3) 
         !the conjugate is here becase dotc also contains a conjg and we dont want that
         !has to be divided by r_deg, don't really know why
-        exps_vec(i) = conjg(exp(ii*dot_product(r,k)) / self%r_deg(i))
+        !exps_vec(i) = conjg(exp(ii*dot_product(r,k)) / self%r_deg(i))
+        exps_vec(i) = dconjg(exp(ii*dot(r,k)) / self%r_deg(i))
     end do
 
     !only the lower diagonal part is calculated
@@ -292,7 +353,7 @@ subroutine create_Hk(self,k,Hk)
         do n=m, n_wann
             
             if (self%f_type == 1) then
-                Hk(n,m) = exp(ii*dot_product(k,self%pos(:,m) - self%pos(:,n))) * dotc(exps_vec,self%Hr(:,n,m))
+                Hk(n,m) = exp(ii*dot(k,self%pos(:,m) - self%pos(:,n))) * dotc(exps_vec,self%Hr(:,n,m))
             else 
                 Hk(n,m) =  dotc(exps_vec,self%Hr(:,n,m))
             end if
@@ -343,14 +404,14 @@ subroutine create_vk(self,k,vk,ind)
     allocate(vk(n_wann,n_wann,3))
     vk(:,:,:) = 0_dp
 
-    call read_structure(latt_vecs)
+    latt_vecs = self%latt_vecs
 
     if (self%use_x) then
 
         allocate(exps_vec(n_r))
         do i = 1,n_r
             r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3)
-            exps_vec(i) = conjg(exp(ii*dot_product(r,k))  / self%r_deg(i))
+            exps_vec(i) = dconjg(exp(ii*dot(r,k))  / self%r_deg(i))
         end do
         do j=1,3
             if (present(ind)) then !if ind is present and j/=ind skip to the next cycle
@@ -364,7 +425,7 @@ subroutine create_vk(self,k,vk,ind)
             !use the fact the vk must be Hermitian to find the lower part
             do m=2,n_wann
                 do n=1,m-1
-                    vk(n,m,j) = conjg(vk(m,n,j)) 
+                    vk(n,m,j) = dconjg(vk(m,n,j)) 
                 end do
             end do
         end do
@@ -381,7 +442,7 @@ subroutine create_vk(self,k,vk,ind)
                 endif
                 do i = 1,n_r
                     r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3)
-                    exps_vec(i) = conjg(exp(ii*dot_product(r,k)) * ii * r(j) / self%r_deg(i))
+                    exps_vec(i) = dconjg(exp(ii*dot(r,k)) * ii * r(j) / self%r_deg(i))
                 end do
                 do m=1,n_wann
                     do n=m, n_wann
@@ -392,7 +453,7 @@ subroutine create_vk(self,k,vk,ind)
                 !use the fact the vk must be Hermitian to find the lower part
                 do m=2,n_wann
                     do n=1,m-1
-                        vk(n,m,j) = conjg(vk(m,n,j)) 
+                        vk(n,m,j) = dconjg(vk(m,n,j)) 
                     end do
                 end do
             end do
@@ -407,21 +468,21 @@ subroutine create_vk(self,k,vk,ind)
                 endif
                 do i = 1,n_r
                     r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3)
-                    exps_vec(i) = conjg(exp(ii*dot_product(r,k)) * ii * r(j) / self%r_deg(i))
-                    exps_vec2(i) = conjg(exp(ii*dot_product(r,k)) / self%r_deg(i))
+                    exps_vec(i) = dconjg(exp(ii*dot(r,k)) * ii * r(j) / self%r_deg(i))
+                    exps_vec2(i) = dconjg(exp(ii*dot(r,k)) / self%r_deg(i))
                 end do
                 do m=1,n_wann
                     do n=m, n_wann
                         rh = ( self%pos(:,m)-self%pos(:,n) )
-                        vk(n,m,j) = dotc(exps_vec,self%Hr(:,n,m)) * exp(ii*dot_product(k,rh)) + &
-                            dotc(exps_vec2,self%Hr(:,n,m)) * exp(ii*dot_product(k,rh)) * ii * rh(j)
+                        vk(n,m,j) = dotc(exps_vec,self%Hr(:,n,m)) * exp(ii*dot(k,rh)) + &
+                            dotc(exps_vec2,self%Hr(:,n,m)) * exp(ii*dot(k,rh)) * ii * rh(j)
                     end do
                 end do
 
                 !use the fact the vk must be Hermitian to find the lower part
                 do m=2,n_wann
                     do n=1,m-1
-                        vk(n,m,j) = conjg(vk(m,n,j)) 
+                        vk(n,m,j) = dconjg(vk(m,n,j)) 
                     end do
                 end do
             end do
@@ -436,8 +497,8 @@ subroutine create_vk(self,k,vk,ind)
                 endif
                 do i = 1,n_r
                     r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3)
-                    exps_vec(i) = conjg(exp(ii*dot_product(r,k)) * ii * r(j) / self%r_deg(i))
-                    exps_vec2(i) = conjg(exp(ii*dot_product(r,k)) / self%r_deg(i))
+                    exps_vec(i) = dconjg(exp(ii*dot(r,k)) * ii * r(j) / self%r_deg(i))
+                    exps_vec2(i) = dconjg(exp(ii*dot(r,k)) / self%r_deg(i))
                 end do
                 do m=1,n_wann
                     do n=m, n_wann
@@ -450,7 +511,7 @@ subroutine create_vk(self,k,vk,ind)
                 !use the fact the vk must be Hermitian to find the lower part
                 do m=2,n_wann
                     do n=1,m-1
-                        vk(n,m,j) = conjg(vk(m,n,j)) 
+                        vk(n,m,j) = dconjg(vk(m,n,j)) 
                     end do
                 end do
             end do
@@ -461,6 +522,77 @@ subroutine create_vk(self,k,vk,ind)
 
     end if
 
+
+end subroutine
+
+subroutine create_vk_dk(self,k,vk_dk)
+    !--------------------------------------------------------------------------
+    !Calculates the derivative of vk with respect to k
+    !right now only f_type = 1 is implemented
+    !--------------------------------------------------------------------------
+
+    class(wann_model) :: self
+    real(dp), intent(in) :: k(3)
+    complex(dp), allocatable, intent(out) :: vk_dk(:,:,:,:)
+
+    integer :: n_r
+    integer :: n_wann
+    integer :: i,j,n,m,r_i
+    complex(dp), allocatable :: exps_vec(:),exps_vec2(:),exps_vec3(:),exps_vec4(:)
+    real(dp) :: latt_vecs(3,3)
+    real(dp) :: r(3),rh(3)
+    complex(dp) :: expr,exprh
+
+    n_r = size(self%Hr,1)
+    n_wann = self%n_orb
+
+    allocate(vk_dk(n_wann,n_wann,3,3))
+    vk_dk(:,:,:,:) = 0_dp
+
+    latt_vecs = self%latt_vecs
+
+    if (self%f_type /= 1) then
+        stop 'vk_dk implemented only for f_type = 1'
+    endif
+
+    allocate(exps_vec(n_r))
+    allocate(exps_vec2(n_r))
+    allocate(exps_vec3(n_r))
+    allocate(exps_vec4(n_r))
+
+    do i=1,3
+        do j=1,3
+            do r_i=1,n_r
+                r = self%rpts(1,r_i) * latt_vecs(:,1) + self%rpts(2,r_i) * latt_vecs(:,2) + self%rpts(3,r_i) * latt_vecs(:,3)
+                expr = exp(ii*dot(r,k)) 
+
+                exps_vec(r_i) = dconjg(expr / self%r_deg(i))
+                exps_vec2(r_i) = dconjg(expr * r(i)  / self%r_deg(i))
+                exps_vec3(r_i) = dconjg(expr * r(j)  / self%r_deg(i))
+                exps_vec4(r_i) = dconjg(expr * r(i) * r(j) / self%r_deg(i))
+            end do
+            
+            do m=1,n_wann
+                do n=m, n_wann
+                    rh = ( self%pos(:,m)-self%pos(:,n) )
+                    exprh = exp(ii*dot(rh,k))
+                    vk_dk(n,m,i,j) =  - exprh * ( &
+                         rh(i) * rh(j) * dotc(exps_vec,self%Hr(:,n,m)) + &
+                         rh(j) * dotc(exps_vec2,self%Hr(:,n,m)) + &
+                         rh(i) * dotc(exps_vec3,self%Hr(:,n,m)) + &
+                         dotc(exps_vec4,self%Hr(:,n,m)))
+                 end do
+             end do
+             
+             do m=2,n_wann
+                 do n=1,m-1
+                     vk_dk(n,m,i,j) = dconjg(vk_dk(m,n,i,j)) 
+                 end do
+             end do
+         end do
+    end do
+
+    vk_dk = vk_dk / hbar / hbar
 
 end subroutine
 
@@ -592,7 +724,7 @@ subroutine create_vr(self)
 
     write(*,*) 'the commutator is done'
 
-    call read_structure(latt_vecs)
+    latt_vecs = self%latt_vecs
 
     if (self%f_type == -3) then
         do r=1,self%n_r
@@ -696,9 +828,9 @@ subroutine create_smat(self,k,smat,atom)
     integer, optional, intent(in) :: atom
 
     type(projs_type) :: projs
-    integer :: i,j,ri,orb,n_wann,u,n,m,atom_index,n_proj,n_orb,m_orb
+    integer :: i,orb,n_wann,n,m,atom_index,n_orb,m_orb
     real(dp) :: latt_vecs(3,3) !lattice vectors
-    real(dp) :: r(3),rh(3)
+    real(dp) :: r(3)
     complex(dp), allocatable :: exps_vec(:)
     complex(dp), allocatable  :: smat_t(:,:,:),srot(:,:), I_mat(:,:)
 
@@ -721,9 +853,9 @@ subroutine create_smat(self,k,smat,atom)
     end if
     
     if (.not. allocated(self%smat_is_calculated)) then
-        allocate(self%smat_is_calculated(0:0))
-        self%smat_is_calculated(0) = .false.
-        allocate(self%smat_calc(self%n_orb,self%n_orb,3,0:0))
+        allocate(self%smat_is_calculated(0:projs%n_atoms))
+        self%smat_is_calculated = .false.
+        allocate(self%smat_calc(self%n_orb,self%n_orb,3,0:projs%n_atoms))
         self%smat_calc(:,:,:,:) = 0_dp
     end if
 
@@ -805,7 +937,7 @@ subroutine create_smat(self,k,smat,atom)
 
         else if (self%s_type == -1) then
 
-            call read_structure(latt_vecs)
+            latt_vecs = self%latt_vecs
 
             allocate(exps_vec(self%n_r))
             !to speed up the calculation we first calculate exp(i*k*R) and then calculate the fourrier
@@ -824,7 +956,8 @@ subroutine create_smat(self,k,smat,atom)
                     do m=1,n_wann
                         do n=m, n_wann
                             if (self%f_type == 1) then
-                                smat(n,m,i) = exp(ii*dot_product(k,self%pos(:,m) - self%pos(:,n))) * dotc(exps_vec,self%smat_r(:,n,m,i))
+                                smat(n,m,i) = exp(ii*dot_product(k,self%pos(:,m) - self%pos(:,n))) * &
+                                    dotc(exps_vec,self%smat_r(:,n,m,i))
                             else 
                                 smat(n,m,i) =  dotc(exps_vec,self%smat_r(:,n,m,i))
                             end if
@@ -875,7 +1008,6 @@ subroutine create_smat(self,k,smat,atom)
                 end do
             end if
 
-
             srot = cos(self%s_rot_angle/2) * I_mat - (0_dp,1_dp) * sin(self%s_rot_angle/2) * ( smat(:,:,1) * self%s_rot_axis(1) + &
                     smat(:,:,2) * self%s_rot_axis(2) + smat(:,:,3) * self%s_rot_axis(3) )
             
@@ -891,6 +1023,7 @@ subroutine create_smat(self,k,smat,atom)
         end if
 
     end if
+
 
 end subroutine
 

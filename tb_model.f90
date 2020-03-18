@@ -26,6 +26,7 @@ type, extends (gen_model) :: tb_model
         procedure :: create_smat
         procedure :: create_Hk
         procedure :: create_vk
+        procedure :: create_vk_dk
         procedure :: def_projs
 end type
 
@@ -54,7 +55,6 @@ subroutine init(self)
     real(dp) :: r(3)
     integer :: orb1,orb2
     real(dp) :: val(2)
-    logical :: ex
 
     open(newunit=u, file='tb_hr.dat', status='old')
 
@@ -75,7 +75,7 @@ subroutine init(self)
         self%rhos(:,i) = r(:)
         self%orbs(1,i) = orb1
         self%orbs(2,i) = orb2
-        self%Hr(i) = cmplx(val(1),val(2))
+        self%Hr(i) = dcmplx(val(1),val(2))
     end do
 
     close(u)
@@ -114,7 +114,7 @@ subroutine create_Hk(self,k,Hk)
     allocate(Hk(n_wann,n_wann))
     Hk(:,:) = 0_dp
 
-    call read_structure(latt_vecs)
+    call self%get_latt_vecs(latt_vecs)
 
     do i=1,self%n_Hrs
         !express rho in cartesian coordinates in the units of Ang
@@ -161,7 +161,7 @@ subroutine create_vk(self,k,vk,ind)
     allocate(vk(n_wann,n_wann,3))
     vk(:,:,:) = 0_dp
 
-    call read_structure(latt_vecs)
+    call self%get_latt_vecs(latt_vecs)
 
     do j=1,3
         if (present(ind)) then !if ind is present and j/=ind skip to the next cycle
@@ -259,6 +259,15 @@ subroutine create_smat(self,k,smat,atom)
             smat(n_wann/2+orb,n_wann/2+orb,3) = -1._dp 
         end do
     endif
+
+
+end subroutine
+
+subroutine create_vk_dk(self,k,vk_dk)
+
+    class(tb_model) :: self
+    real(dp), intent(in) :: k(3)
+    complex(dp), allocatable, intent(out) :: vk_dk(:,:,:,:)
 
 end subroutine
 

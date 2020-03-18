@@ -1,0 +1,18 @@
+{
+  "calculation": {
+    "calc": "cond", 
+    "nk": 2, 
+    "gammas": 0.1, 
+    "fermi": -2.4, 
+    "formulas": [ 1, 2, 3, 11, 12 ],
+    "epsilon": 0.01, 
+    "temperature": 300
+  }, 
+  "model": {
+    "model_type": "fplo", 
+    "fplo": {
+      "quantization_axis": [ 0, 0, 1 ],
+      "hamiltonian_file": "+hamdata"
+    }
+  }
+}

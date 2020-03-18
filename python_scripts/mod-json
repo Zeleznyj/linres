@@ -1,0 +1,19 @@
+#!/usr/bin/env python2.7
+import sys
+import json
+
+from json_tools import json_modify
+
+if len(sys.argv) != 4:
+    raise Exception('The correct syntax is "mod-json file key value", where file is the file you want to modify, key is the key you want to modify and value is its value.')
+
+dest = sys.argv[1]
+key = sys.argv[2]
+val = sys.argv[3]
+
+try:
+    val_c = json.loads(val) 
+except:
+    val_c = val
+
+json_modify(dest,key,val_c)
