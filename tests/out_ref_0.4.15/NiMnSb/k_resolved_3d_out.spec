@@ -1,6 +1,6 @@
- Version: 0.4.14    
- Shape:           20          20           9           5
- k-dimension:            2
+ Version: 0.4.15    
+ Shape:           20          20          20           9           5
+ k-dimension:            3
  Tensor rank:            2
  n_params:            5
  Params order: (n_param: n_formula,n_E_F,n_gamma,n_proj)

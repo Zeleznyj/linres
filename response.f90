@@ -14,6 +14,78 @@ implicit none
 
 contains
 
+function get_unit_conversion_factor(inp,model) result(f)
+    type(input_type), intent(in) :: inp 
+    class(gen_model), allocatable, intent(in) :: model
+    real(dp) :: f
+
+    real(dp) :: latt_vecs(3,3)
+    real(dp) :: vol
+
+    call model%get_latt_vecs(latt_vecs)
+    vol = dot_product(latt_vecs(:,1),cross_product(latt_vecs(:,2),latt_vecs(:,3)))
+
+    f = 1.0_dp
+    !------------- UNITS ---------------
+
+    !this is missing in the integral, it's a prefactor because we are actually calculating a sum
+    !over k-points
+    f = f / (2*pi)**3 
+    !Since the integral returns result per unit cell volume, which is in angstrom we need to convert to m
+    f = f / 1e-30
+
+    if (inp%order == 1) then
+        !convert to units of [A/vol]*m/V, where vol is the volume of unit cell
+        !That is units of the observable A per unit cell volume per electric field
+        f = f * 1e-10_dp / eV
+    elseif (inp%order == 2) then
+        !convert to units of [A]/m/V**2 == [A/vol] * m**2/V**2
+        !That is units of the observable A per unit cell volume per electric field squared
+        f = f * 1e-20_dp / eV**2
+    endif
+
+    !add correct prefactors for the units of the observable A
+    !also other unit conversions specific to each calculation
+    if (inp%linres == 'cisp') then
+        !We want spin in a unit cell per electric field
+        !So we need to multiply by vol to get spin per unit cell volume and divide by 2
+        !since the spin matrix within the code is just the pauli matrix
+        !the unit cell volume is in angstrom so this has to be converted to m
+        f = f * vol * 1e-30_dp / 2 
+        !X = X * vol * 1e-10_dp / 2  / eV
+    elseif (inp%linres == 'cond') then
+        !convert to units 1/Omega/cm
+        !in the calculation A is just velocity operator so we need to add factor -e
+        !v is in the units of A/s so we need to convert to m/s too
+        f = f  * (-eele) * 1e-10_dp
+        if (inp%order == 1) then
+            !This would have the units of 1/Ohm/m, but we want 1/Ohm/cm so we need in the end:
+            f = f / 1e2_dp
+            !X = X  * (-eele)  * 1e-8_dp / eV / 1e-16_dp
+        !for inp%order == 2 we don't have to do anything as the units are already what we want: 1/Ohm/V
+        endif
+            
+    elseif (inp%linres == 'she' ) then
+        !Convert the velocity from Ang/s to m/s and add factor of 2 because of spin
+        f = f  * 1e-10_dp / 2
+        !This gives the result in h/Ohm/m, but we want hbar/e/Ohm/cm
+        !so we need to mulitply by e and convert m to cm
+        !We want the result in the units of hbar/e / cm / Omega
+        if (inp%order == 1) then
+            f = f * eele / 1e2_dp
+        else if (inp%order == 2) then
+            f = f * eele
+        endif
+        !X = X * 10**8 /2 / (2*pi)**3
+    !elseif (inp%linres == 'cond2') then
+        !just need to include the 2pi^3 factor which is missing in the integral
+        !X = X 
+    endif
+
+end function
+
+
+
 subroutine calculate_response(inp,model)
 
     type(input_type), intent(in) :: inp 
@@ -29,6 +101,7 @@ subroutine calculate_response(inp,model)
     integer :: n_gam, n_projs, nEf
     real(dp) :: latt_vecs(3,3)
     real(dp) :: vol
+    real(dp) :: f
     type(projs_type) :: projs
     integer, allocatable :: atoms(:)
     real(dp), allocatable :: Xlinres(:,:)
@@ -98,62 +171,9 @@ subroutine calculate_response(inp,model)
     X = reshape(integrate_sum_1uc_para(func,inp%n_X*inp%n_params,inp%nk,latt_vecs,rank),&
         [inp%n_X,inp%n_params])
     vol = dot_product(latt_vecs(:,1),cross_product(latt_vecs(:,2),latt_vecs(:,3)))
-
-    !------------- UNITS ---------------
-
-    !this is missing in the integral, it's a prefactor because we are actually calculating a sum
-    !over k-points
-    X = X / (2*pi)**3 
-    !Since the integral returns result per unit cell volume, which is in angstrom we need to convert to m
-    X = X / 1e-30
-
-    if (inp%order == 1) then
-        !convert to units of [A/vol]*m/V, where vol is the volume of unit cell
-        !That is units of the observable A per unit cell volume per electric field
-        X = X * 1e-10_dp / eV
-    elseif (inp%order == 2) then
-        !convert to units of [A]/m/V**2 == [A/vol] * m**2/V**2
-        !That is units of the observable A per unit cell volume per electric field squared
-        X = X * 1e-20_dp / eV**2
-    endif
-
-    !add correct prefactors for the units of the observable A
-    !also other unit conversions specific to each calculation
-    if (inp%linres == 'cisp') then
-        !We want spin in a unit cell per electric field
-        !So we need to multiply by vol to get spin per unit cell volume and divide by 2
-        !since the spin matrix within the code is just the pauli matrix
-        !the unit cell volume is in angstrom so this has to be converted to m
-        X = X * vol * 1e-30_dp / 2 
-        !X = X * vol * 1e-10_dp / 2  / eV
-    elseif (inp%linres == 'cond') then
-        !convert to units 1/Omega/cm
-        !in the calculation A is just velocity operator so we need to add factor -e
-        !v is in the units of A/s so we need to convert to m/s too
-        X = X  * (-eele) * 1e-10_dp
-        if (inp%order == 1) then
-            !This would have the units of 1/Ohm/m, but we want 1/Ohm/cm so we need in the end:
-            X = X / 1e2_dp
-            !X = X  * (-eele)  * 1e-8_dp / eV / 1e-16_dp
-        !for inp%order == 2 we don't have to do anything as the units are already what we want: 1/Ohm/V
-        endif
-            
-    elseif (inp%linres == 'she' ) then
-        !Convert the velocity from Ang/s to m/s and add factor of 2 because of spin
-        X = X  * 1e-10_dp / 2
-        !This gives the result in h/Ohm/m, but we want hbar/e/Ohm/cm
-        !so we need to mulitply by e and convert m to cm
-        !We want the result in the units of hbar/e / cm / Omega
-        if (inp%order == 1) then
-            X = X * eele / 1e2_dp
-        else if (inp%order == 2) then
-            X = X * eele
-        endif
-        !X = X * 10**8 /2 / (2*pi)**3
-    !elseif (inp%linres == 'cond2') then
-        !just need to include the 2pi^3 factor which is missing in the integral
-        !X = X 
-    endif
+    
+    f = get_unit_conversion_factor(inp,model)
+    X = X * f
 
     call mpi_reduce(X,Xtot,inp%n_X*inp%n_params,mpi_double_precision,mpi_sum,0,mpi_comm_world,ierr)
 

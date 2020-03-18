@@ -5,6 +5,7 @@ use input, only: input_type, write_input, get_tensor_rank
 use k_integrate, only: find_recvecs
 use eval_k, only: response_k
 use generic_model
+use response, only: get_unit_conversion_factor
 implicit none
 
 contains
@@ -22,11 +23,14 @@ subroutine calculate_k_resolved(inp,model)
     real(dp) :: rec_vecs(3,3)
     real(dp) :: vol
     real(dp), allocatable :: X(:,:),X_all3(:,:,:,:,:),X_all2(:,:,:,:)
+    real(dp) :: f
 
     call model%get_latt_vecs(latt_vecs)
     call find_recvecs(latt_vecs,rec_vecs,vol)
 
     nk = inp%nk
+
+    f = get_unit_conversion_factor(inp,model)
 
     allocate(X(inp%n_X,inp%n_params))
 
@@ -79,6 +83,8 @@ subroutine calculate_k_resolved(inp,model)
             end do
         end do
 
+        X_all2 = X_all2 * f
+
         write(100) X_all2
         write(101,*) 'Shape: ', nk1,nk2,inp%n_X,inp%n_params
     endif
@@ -106,6 +112,7 @@ subroutine calculate_k_resolved(inp,model)
             end do
         end do
 
+        X_all3 = X_all3 * f
         write(100) X_all3
         write(101,*) 'Shape: ', nk(1),nk(2),nk(3),inp%n_X,inp%n_params
 
