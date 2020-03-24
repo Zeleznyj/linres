@@ -4,10 +4,11 @@ program linres
 !tb Hamiltonian or an empirical tight-binding Hamiltonian
 !--------------------------------------------------------------------------
 
+use mpi
 use constants
 use input, only: read_input
 use response, only: calculate_response
-use k_resolved, only: calculate_k_resolved
+use k_resolved, only: calculate_k_resolved,calculate_k_resolved_para
 use wann_model_mod
 use tb_model_mod
 use Rashba_model_mod
@@ -46,8 +47,13 @@ call model%init()
 if (inp%mode == 'response') then
     call calculate_response(inp,model)
 elseif (inp%mode == 'k_resolved') then
-    if (ntasks > 1) stop 'The k resolved mode is not parallelized, run with 1 process only'
-    call calculate_k_resolved(inp,model)
+    !if (ntasks > 1) stop 'The k resolved mode is not parallelized, run with 1 process only'
+    !#if (ntasks == 1) then
+    !    call calculate_k_resolved(inp,model)
+    !else
+        call calculate_k_resolved_para(inp,model)
+    !endif
+
 else
     stop 'ERROR: Unknown mode'
 endif

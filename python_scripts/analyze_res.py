@@ -121,9 +121,17 @@ def read_new(content=None,dire='.',fil='linres_out',empty_projs=False):
     return Xa
 
 def read_k_resolved(path):
+
+ 
     spec_path = path.replace('.out','.spec')
     with open(spec_path) as f:
         lines = f.readlines()
+
+    for i,line in enumerate(lines):
+        if 'Version' in line:
+            version = line.split(':')[1].strip()
+            if len(version.split('.')) != 3:
+                version = lines[i+1].strip()
 
     for line in lines:
         if 'Shape:' in line:
@@ -138,8 +146,13 @@ def read_k_resolved(path):
     shape2[-2:-2] = [3]*rank
     shape2.pop(-2)
 
-    X = np.fromfile(path,np.float64)
-    Xr = np.reshape(X,shape2,order='F')
+    if version == '0.4.15':
+        X = np.fromfile(path,np.float64)
+        Xr = np.reshape(X,shape2,order='F')
+    else:
+        X = np.fromfile(path,np.float64)
+        Xr1 = np.reshape(X,shape)
+        Xr = np.reshape(Xr1,shape2,order='F')
 
     ks =['k1','k2','k3']
     ks = ks[0:kdim]
