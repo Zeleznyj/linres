@@ -297,17 +297,21 @@ subroutine calculate_k_resolved_para(inp,model)
 
         call MPI_File_close(fh,ierr)
 
-        write(101,*) 'Shape: ', nk(1),nk(2),nk(3),inp%n_X,inp%n_params
+        if (rank == 0 ) then
+          write(101,*) 'Shape: ', nk(1),nk(2),nk(3),inp%n_X,inp%n_params
+        endif
     endif
 
-    write(101,*) 'k-dimension: ', inp%k_resolved_input%d
-    write(101,*) 'Tensor rank: ', get_tensor_rank(inp)
-    write(101,*) 'n_params: ', inp%n_params
-    
-    write(101,*) 'Params order: (n_param: n_formula,n_E_F,n_gamma,n_proj)'
-    do p=1,inp%n_params
-        write(101,*) p,':',inp%params%get(p)
-    end do
+    if (rank == 0) then
+      write(101,*) 'k-dimension: ', inp%k_resolved_input%d
+      write(101,*) 'Tensor rank: ', get_tensor_rank(inp)
+      write(101,*) 'n_params: ', inp%n_params
+      
+      write(101,*) 'Params order: (n_param: n_formula,n_E_F,n_gamma,n_proj)'
+      do p=1,inp%n_params
+          write(101,*) p,':',inp%params%get(p)
+      end do
+    endif
 
 
 

@@ -1,5 +1,5 @@
 [modes]
-modes = release debug
+modes = release debug fpconsistent
 
 [common-variables]
 $opt = -O3
@@ -17,6 +17,11 @@ dependon = ./json-fortran/json-fortran.fobis:static-intel((direct))
 template = template
 cflags = -c -I${MKLROOT}/include/intel64/lp64 -I${MKLROOT}/include $opt
 libs =  ${MKLROOT}/lib/intel64/libmkl_blas95_lp64.a ${MKLROOT}/lib/intel64/libmkl_lapack95_lp64.a -Wl,--start-group ${MKLROOT}/lib/intel64/libmkl_intel_lp64.a ${MKLROOT}/lib/intel64/libmkl_core.a ${MKLROOT}/lib/intel64/libmkl_sequential.a ${MKLROOT}/lib/intel64/libmkl_core.a -Wl,--end-group -lpthread -lm -ldl $opt
+
+[fpconsistent]
+template = template
+cflags = -c -I${MKLROOT}/include/intel64/lp64 -I${MKLROOT}/include $opt -fp-model consistent
+libs =  ${MKLROOT}/lib/intel64/libmkl_blas95_lp64.a ${MKLROOT}/lib/intel64/libmkl_lapack95_lp64.a -Wl,--start-group ${MKLROOT}/lib/intel64/libmkl_intel_lp64.a ${MKLROOT}/lib/intel64/libmkl_core.a ${MKLROOT}/lib/intel64/libmkl_sequential.a ${MKLROOT}/lib/intel64/libmkl_core.a -Wl,--end-group -lpthread -lm -ldl $opt -fp-model consistent
 
 [debug]
 template = template
