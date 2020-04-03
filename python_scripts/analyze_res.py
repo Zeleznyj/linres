@@ -126,6 +126,7 @@ def read_k_resolved(path):
     with open(spec_path) as f:
         lines = f.readlines()
 
+    mode = None
     for line in lines:
         if 'Mode:' in line:
             mode = line.split()[1]
@@ -141,7 +142,7 @@ def read_k_resolved(path):
         if 'k-dimension:' in line:
             kdim = int(line.split(':')[1])
 
-    if version == '0.4.15':
+    if mode is None:
         mode = 'k_resolved'
 
     if mode == 'k_resolved':
