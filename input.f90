@@ -125,6 +125,7 @@ type bands_input_type
     character(1), allocatable :: kpts_names(:)
     logical :: print_Ham
     logical :: plot_3d
+    character(len=:), allocatable :: mode
 end type
 
 contains
@@ -349,7 +350,7 @@ subroutine read_input(inp)
         call inp%params%init(formulas,Efs2,gammas)
     endif
 
-    if (inp%mode == 'k_resolved') then
+    if (inp%mode == 'k_resolved' .or. inp%mode == 'bands') then
 
         call json%get('calculation.k_resolved.output_file',inp%k_resolved_input%output_file,found)
         if (.not. found) inp%k_resolved_input%output_file = 'k_resolved'
@@ -659,13 +660,20 @@ subroutine read_bands_input(band_inp)
 
     json = parse_input()
 
+    call json%get('bands.mode',band_inp%mode,found)
+    if (.not. found) band_inp%mode = 'path'
+
     call json%get('bands.n_kpts',band_inp%n_kpts,found)
-    if (.not. found) stop 'bands.n_kpts input missing'
+    if (.not. found) then
+        if (band_inp%mode /= 'k_resolved') then
+            stop 'bands.n_kpts input missing'
+        endif
+    endif
 
     call json%get('bands.3d',band_inp%plot_3d,found)
     if (.not. found) band_inp%plot_3d = .false.
 
-    if (.not. band_inp%plot_3d) then
+    if (.not. band_inp%plot_3d .and. band_inp%mode /= 'k_resolved') then
         variable_path = 'bands.kpts'
         call json_get_matrix(json,variable_path,band_inp%sym_kpts,is_matrix,trans=.true.)
         if (.not. is_matrix) stop 'bands.kpts missing or format is wrong'
@@ -675,6 +683,7 @@ subroutine read_bands_input(band_inp)
 
     call json%get('bands.print_hamiltonian',band_inp%print_ham,found)
     if (.not. found) band_inp%print_ham = .false.
+
 
 end subroutine
 

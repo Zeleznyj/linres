@@ -127,15 +127,6 @@ subroutine calculate_response(inp,model)
     endif
     !------------------------
 
-    if (rank == 0) then 
-        write(*,*) 'Parsed input'
-        write(*,*) '*****************************'
-        write(*,*) 'Version: ', version
-        call write_input()
-        write(*,*) '*****************************'
-        write(*,*) ''
-    endif
-
     call model%get_latt_vecs(latt_vecs)
 
     if (rank == 0) then 

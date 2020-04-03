@@ -121,19 +121,18 @@ def read_new(content=None,dire='.',fil='linres_out',empty_projs=False):
     return Xa
 
 def read_k_resolved(path):
-
  
     spec_path = path.replace('.out','.spec')
     with open(spec_path) as f:
         lines = f.readlines()
 
-    for i,line in enumerate(lines):
+    for line in lines:
+        if 'Mode:' in line:
+            mode = line.split()[1]
         if 'Version' in line:
             version = line.split(':')[1].strip()
             if len(version.split('.')) != 3:
                 version = lines[i+1].strip()
-
-    for line in lines:
         if 'Shape:' in line:
             shape = line.split()[1:]
             shape = [int(x) for x in shape]
@@ -142,25 +141,40 @@ def read_k_resolved(path):
         if 'k-dimension:' in line:
             kdim = int(line.split(':')[1])
 
-    shape2 = list(shape)
-    shape2[-2:-2] = [3]*rank
-    shape2.pop(-2)
+    if version == '0.4.15':
+        mode = 'k_resolved'
+
+    if mode == 'k_resolved':
+        shape2 = list(shape)
+        shape2[-2:-2] = [3]*rank
+        shape2.pop(-2)
 
     if version == '0.4.15':
         X = np.fromfile(path,np.float64)
         Xr = np.reshape(X,shape2,order='F')
     else:
         X = np.fromfile(path,np.float64)
-        Xr1 = np.reshape(X,shape)
-        Xr = np.reshape(Xr1,shape2,order='F')
+        if mode == 'k_resolved':
+            Xr1 = np.reshape(X,shape)
+            Xr = np.reshape(Xr1,shape2,order='F')
+        elif mode == 'bands':
+            Xr = np.reshape(X,shape)
+        else:
+            raise Exception('Unknown mode')
 
     ks =['k1','k2','k3']
     ks = ks[0:kdim]
 
-    dims = ks + ['dim'+str(i+1) for i in range(rank)] + ['param']
-    coords = []
-    for i in range(len(shape2)):
-        coords.append((dims[i],range(shape2[i])))
+    if mode == 'k_resolved':
+        dims = ks + ['dim'+str(i+1) for i in range(rank)] + ['param']
+        coords = []
+        for i in range(len(shape2)):
+            coords.append((dims[i],range(shape2[i])))
+    elif mode == 'bands':
+        dims = ks + ['orb']
+        coords = []
+        for i in range(len(shape)):
+            coords.append((dims[i],range(shape[i])))
 
     Xa = xr.DataArray(Xr,dims=dims,coords=coords)
     return Xa
