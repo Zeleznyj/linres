@@ -94,6 +94,7 @@ type input_type
     integer :: nk(3)
     real(dp) :: eps
     real(dp) :: T
+    real(dp) :: zero_cutoff
     type(params_type) :: params
     type(k_resolved_type) :: k_resolved_input
 
@@ -369,6 +370,8 @@ subroutine read_input(inp)
         endif 
     endif
 
+    call json%get('calculation.zero_cutoff',inp%zero_cutoff,found)
+    if (.not. found) inp%zero_cutoff = 1000
 
     call inp%def_derived_vars()
     call inp%test()

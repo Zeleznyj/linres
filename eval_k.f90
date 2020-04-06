@@ -334,9 +334,9 @@ subroutine response_k(k,model,inp,X,times)
         !all gammas
         if ( any(formula == [1,3]) ) then
             if (formula == 1) then
-                Xlinres(:,:) = linres_eval(gam,Ef,w,op1_ele,vk_ele,formula,eps=inp%eps)
+                Xlinres(:,:) = linres_eval(gam,Ef,w,op1_ele,vk_ele,formula,inp%zero_cutoff,eps=inp%eps)
             elseif (formula == 3) then
-                Xlinres(:,:) = linres_eval(gam,Ef,w,op1_ele,vk_ele,formula,T=inp%T)
+                Xlinres(:,:) = linres_eval(gam,Ef,w,op1_ele,vk_ele,formula,inp%zero_cutoff,T=inp%T)
             endif
                 !X(:,l) = reshape(Xlinres, [inp%n_X])
             do i=1,inp%params%n_gammas
@@ -369,7 +369,7 @@ subroutine response_k(k,model,inp,X,times)
 
         !other formulas need to be calculated separately for each gamma
         else
-            Xlinres(:,:) = linres_eval(gam,Ef,w,op1_ele,vk_ele,formula,inp%eps)
+            Xlinres(:,:) = linres_eval(gam,Ef,w,op1_ele,vk_ele,formula,inp%zero_cutoff,inp%eps)
             do j=1,inp%params%n_projs
                 l2 = inp%params%get_r([var(1),var(2),var(3),j])
                 X(:,l2) = reshape(Xlinres((j-1)*3+1:(j-1)*3+n_op12,:),[inp%n_X])
@@ -395,7 +395,7 @@ subroutine response_k(k,model,inp,X,times)
 
 end subroutine
 
-function linres_eval(gam,Ef,w,mat1,mat2,formula,eps,T) result(x)
+function linres_eval(gam,Ef,w,mat1,mat2,formula,zero_cutoff,eps,T) result(x)
     !--------------------------------------------------------------------------
     !Evaluates the interband linear response formula at point k.
     !
@@ -409,6 +409,7 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,eps,T) result(x)
     complex(dp), intent(in) :: mat1(:,:,:)
     complex(dp), intent(in) :: mat2(:,:,:)
     integer, intent(in) :: formula
+    real(dp), intent(in) :: zero_cutoff
     real(dp), intent(in), optional :: eps
     real(dp), intent(in), optional :: T
 
@@ -495,7 +496,7 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,eps,T) result(x)
                 if ( n /= m) then
                     !if w(n) == w(m) then f+f2+f3 = 0 so we can skip this
                     !otherwise this would result in NaNs
-                    if ( abs(w(n)-w(m)) / abs(w(n)+w(m)) > 1000 * machine_eps ) then
+                    if ( abs(w(n)-w(m)) / abs(w(n)+w(m)) > zero_cutoff * machine_eps ) then
                         f =  gam * (w(m)-w(n)) / ( ((Ef-w(n))**2 + gam**2) * ((Ef-w(m))**2 + gam**2) )
                         f2 = 2 * gam / ( (w(n)-w(m)) * ((Ef-w(m))**2 + gam**2) )
                         f3 = 2 / (w(n)-w(m))**2 * dimag(log((w(m)-Ef-ii*gam) / (w(n)-Ef-ii*gam)))
