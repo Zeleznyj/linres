@@ -16,6 +16,7 @@ type, extends (gen_model) :: fplo_model
     integer :: n_Hrs
     integer :: n_wann
     integer :: num_orb
+    integer :: nspin
     integer :: half
     integer, allocatable :: half_leno(:)
     real(dp), allocatable :: rhos(:,:)
@@ -75,6 +76,7 @@ subroutine init(self)
     logical :: found,found2
     real(dp) :: rot_angle_t
     real(dp), allocatable :: q_axis_t(:)
+    integer :: current_spin
 
     json = parse_input()
     call json%get('model.fplo.hamiltonian_file',ham_filename,found)
@@ -108,28 +110,37 @@ subroutine init(self)
         read(u,*)
     end do
     read(u,*) self%n_wann
-    do i=1, 4+self%n_wann
-        read(u,*)
-    end do
-
-    do i=1, self%n_wann
-        read(u,*) 
-    end do
-    rewind u
+    read(u,*)
+    read(u,*) self%nspin
+    if (self%nspin == 2) then
+        self%n_wann = 2 * self%n_wann
+    endif
     
-    self%num_orb=self%n_wann**2
+    if (self%nspin == 1) then
+        self%num_orb = self%n_wann**2
+    else
+        self%num_orb = self%n_wann**2 / 2
+    endif
+
 
     allocate(self%len_orb(self%num_orb))
     self%len_orb(:)=0_dp
     self%n_orb = self%n_wann
 
-    startpoint = 2 * self%n_wann + 22
+    if (self%nspin == 1) then
+        startpoint = 2 * self%n_wann + 22
+    else
+        startpoint = 2 * self%n_wann/2 + 22
+    endif
+
+    rewind u
     do i=1, startpoint
         read(u,*)
     end do
 
 ! We calculate here the number of values for each orbital combination
     x = 0
+    current_spin = 1
     do 
         read(u,*) detect
         if (detect == 'Tij') then
@@ -139,7 +150,17 @@ subroutine init(self)
         if (detect == 'end') then
                 self%len_orb(x) = l_orb
                 l_orb = l_orb - 1
-                if ((detect==detective) .and. (detective=='end')) exit
+                if ((detect==detective) .and. (detective=='end')) then
+                    if (self%nspin == 1) then
+                        exit
+                    else
+                        if (current_spin == 1) then
+                            current_spin = 2
+                        else
+                            exit
+                        endif
+                    endif
+                endif
         endif
         detective = detect
         l_orb = l_orb + 1
@@ -151,7 +172,11 @@ subroutine init(self)
     do i=1, startpoint
         read(u,*)
     end do
-    self%half = self%n_wann*(self%n_wann + 1)/2
+    if (self%nspin == 1) then
+        self%half = self%n_wann*(self%n_wann + 1)/2
+    else
+        self%half = (self%n_wann/2) * ((self%n_wann/2) + 1)
+    endif
     allocate(self%orbs(2,self%half))
     allocate(self%half_leno(self%half))
 
@@ -175,7 +200,15 @@ subroutine init(self)
         endif
         read(u,*)
         read(u,*)
+        if (self%nspin == 2) then
+            if (i == self%num_orb / 2) then
+                read(u,*)
+                read(u,*)
+                read(u,*)
+            endif
+        endif
     end do
+
     rewind u
     
     allocate(self%rhos(3,self%n_Hrs))
@@ -191,6 +224,7 @@ subroutine init(self)
 ! Save the data for the upper part
     x = 0
     a = 0
+    current_spin = 1
     do i=1, self%num_orb
         read(u,*) n,m
         if (n<m) then
@@ -199,8 +233,18 @@ subroutine init(self)
             end do
         else  
             a = a + 1       
-            self%orbs(1,a) = n
-            self%orbs(2,a) = m
+            if (self%nspin == 1) then
+                self%orbs(1,a) = n
+                self%orbs(2,a) = m
+            else
+                if (current_spin == 1) then
+                    self%orbs(1,a) = 2*n-1
+                    self%orbs(2,a) = 2*m-1
+                else
+                    self%orbs(1,a) = 2*n
+                    self%orbs(2,a) = 2*m
+                endif
+            endif
             do j=1, self%len_orb(i)
                 x = x + 1
                 read(u,*) r(:), val(:)
@@ -212,7 +256,26 @@ subroutine init(self)
         endif
         read(u,*)
         read(u,*)
+        if (self%nspin == 2) then
+            if (i == self%num_orb / 2) then 
+                read(u,*)
+                read(u,*)
+                read(u,*)
+                current_spin = 2
+            endif
+        endif
     end do
+
+    !x = 26
+    !write(*,*) self%orbs(1,x)
+    !write(*,*) self%orbs(2,x)
+    !write(*,*) self%half_leno(x)
+    !a = 0
+    !do i=1,26-1
+    !    a = a + self%half_leno(i)
+    !end do
+    !write(*,*) self%rhos(:,a+1:a+self%half_leno(x))
+    !write(*,*) self%Hr(a+1:a+self%half_leno(x))
 
     close(u)
 end subroutine
