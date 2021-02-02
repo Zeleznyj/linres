@@ -28,6 +28,7 @@ type, extends (gen_model) :: tb_model
         procedure :: create_vk
         procedure :: create_vk_dk
         procedure :: def_projs
+        procedure :: get_latt_vecs => get_latt_vecs_tb
 end type
 
 contains
@@ -277,6 +278,32 @@ subroutine def_projs(self,projs)
 
     self%projs = projs
     self%projs_defined = .true.
+end subroutine
+
+subroutine get_latt_vecs_tb(self,latt_vecs)
+    !--------------------------------------------------------------------------
+    !Reads the lattice vectors from a POSCAR file
+    !--------------------------------------------------------------------------
+
+    class(tb_model) :: self
+    real(dp) :: latt_vecs(3,3)
+
+    real(dp) :: latt_const
+    integer :: u
+
+    open(newunit=u, file=struct_file, status='old')
+
+    !skips the first line
+    read(u,*) latt_const
+    !reads the lattice vectors
+    read(u,*) latt_vecs(:,1)
+    read(u,*) latt_vecs(:,2)
+    read(u,*) latt_vecs(:,3)
+
+    latt_vecs = latt_vecs * latt_const
+    
+    close(u)
+
 end subroutine
 
 

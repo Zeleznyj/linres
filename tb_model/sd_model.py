@@ -14,6 +14,7 @@ tb_hr.dat file, but it can also be used as a library.
 
 
 import sys
+from datetime import datetime
 from backports import configparser
 import argparse
 import itertools
@@ -90,7 +91,8 @@ class Model:
 
         #we normalize the magnetic moments
         for at in range(n_atoms):
-            mags[at,:] = mags[at,:] / mags[at,:].norm()
+            if mags[at,:].norm() > 1e-6:
+                mags[at,:] = mags[at,:] / mags[at,:].norm()
 
         self.mags = mags
 
@@ -103,7 +105,8 @@ class Model:
             self.nn_scaling = config['tb']['nn_scaling']
 
         self.debug = True
-
+        
+        print('{} starting to create Hr'.format(datetime.now().strftime("%H:%M:%S")))
         self.Hr = self.create_Hr()
 
     def t_scale(self,dist,dist_nn):
@@ -117,6 +120,8 @@ class Model:
         else:
             if self.nn_scaling == '2':
                 return self.t*dist_nn**2/dist**2
+            elif self.nn_scaling == '1': 
+                return self.t
 
     def find_nn(self):
         """
@@ -159,6 +164,7 @@ class Model:
                     position[j] += B[i,j]*n[i]
             return position
 
+
         #this builds a list, which runs over nearest cells 
         iter1 = range(-ncells,ncells+1,1)
         iterlist = []
@@ -190,9 +196,10 @@ class Model:
             #now we select only the nearest neighbors up to order self.nns
             nn_a = []    
             for ne in neighbs:
-                if self.debug:
-                    if ne[3] < 10:
-                        print ne
+                #if self.debug:
+                    #if ne[3] < 10:
+                    #    print('printing ne')
+                    #    print ne
                 if ne[3] <= self.nns:
                     nn_a.append(ne)
             nn.append(nn_a)
@@ -210,7 +217,9 @@ class Model:
             Hr[n0,n1,i,j] is <0,0,i|H|n0,n1,j>
         """
 
+        print('{} finding nearest neighbours'.format(datetime.now().strftime("%H:%M:%S")))
         nn = self.find_nn()
+        print('{} nearest neighbors finished'.format(datetime.now().strftime("%H:%M:%S")))
         Hr = {}
         #first we add the hoppings
         for i in range(self.n_atoms):
@@ -254,6 +263,10 @@ class Model:
                     Hr[key] += self.J*ms[i,j]
                 else:
                     Hr[key] = self.J*ms[i,j]
+
+        print('Hr-----')
+        for key in Hr:
+            print(key,Hr[key])
 
         return Hr
 
@@ -511,12 +524,15 @@ class Model:
 
         return vec_c
 
-model = Model('model.in')
+if __name__ == '__main__':
+    print('{} starting'.format(datetime.now().strftime("%H:%M:%S")))
+    model = Model('model.in')
 
-print 'Model Initialized'
-model.write_Hr()
+    print('{} Model Initialized'.format(datetime.now().strftime("%H:%M:%S")))
+    model.write_Hr()
 
-print 'Hamiltonain written'
-if sc2 > -1000:
-    print 'writting sc2'
-    model.write_sc2(sc2)
+    print('{} Hamiltonain written'.format(datetime.now().strftime("%H:%M:%S")))
+
+    #if sc2 > -1000:
+    #    print 'writting sc2'
+    #    model.write_sc2(sc2)
