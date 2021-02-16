@@ -6,10 +6,10 @@ module response
 
 use mpi
 use constants
-use input, only: input_type, write_input, read_projs, get_tensor_rank
+use input, only: input_type, write_input, read_projs, get_tensor_rank, projs_type
 use eval_k, only: response_k
 use k_integrate, only: cross_product,integrate_sum_1uc_para,integrate_sum_1uc_boundaries
-use generic_model
+use generic_model, only: gen_model
 implicit none
 
 contains
