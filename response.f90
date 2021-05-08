@@ -91,7 +91,7 @@ subroutine calculate_response(inp,model)
     type(input_type), intent(in) :: inp 
     class(gen_model), allocatable, intent(in) :: model
 
-    integer :: i,j,l,m,n,o,q,r,l2,par(4)
+    integer :: i,j,l,m,n,o,q,r,s,l2,par(5)
     real(dp), allocatable :: X(:,:), X_t(:,:)
     real(dp), allocatable :: Xtot(:,:), Xtot_t(:,:)
     real(dp) :: t1,t2,t3,t4
@@ -226,49 +226,55 @@ subroutine calculate_response(inp,model)
                     endif
                     do m=1,inp%params%n_formulas
                         write(*,*) 'Formula: ', inp%params%formulas(m)
-                        l2 = inp%params%get_r([m,q,l,n])
-                        if (inp%linres == 'cond' .or. inp%linres == 'cisp') then
-                            if (inp%order == 1) then
-                                X2 = reshape(Xtot(:,l2),[3,3])
-                                do i =1,3
-                                    !write(*,*) (Xlinres((n-1)*3+i,j),j=1,3)
-                                    write(*,*) X2(i,:)
-                                end do
-                            elseif (inp%order == 2) then
-                                X3 = reshape(Xtot(:,l2),[3,3,3])
-                                do i=1,3
-                                    do j=1,3
-                                        do o=1,3
-                                            write(*,*) i,j,o, X3(i,j,o)
-                                        enddo
-                                    enddo
-                                end do
+                        do s = 1, inp%params%n_omegas
+                            if ( inp%params%n_omegas > 1) then
+                                write(*,*)
+                                write(*,*) 'Omega:', inp%params%omegas(s)
                             endif
-                        else if (inp%linres == 'she') then
-                            if (inp%order == 1) then
-                                X3 = reshape(Xtot(:,l2),[3,3,3])
-                                do i=1,3
-                                    write(*,*) 'spin_component', i
-                                    do j=1,3
-                                        write(*,*) X3(i,j,:)
+                            l2 = inp%params%get_r([m,q,l,n,s])
+                            if (inp%linres == 'cond' .or. inp%linres == 'cisp') then
+                                if (inp%order == 1) then
+                                    X2 = reshape(Xtot(:,l2),[3,3])
+                                    do i =1,3
+                                        !write(*,*) (Xlinres((n-1)*3+i,j),j=1,3)
+                                        write(*,*) X2(i,:)
                                     end do
-                                    write(*,*)
-                                end do
-                            elseif (inp%order == 2) then
-                                X4 = reshape(Xtot(:,l2),[3,3,3,3])
-                                do i=1,3
-                                    write(*,*) 'spin_component', i
-                                    do j=1,3
-                                        do o=1,3
-                                            do r=1,3
-                                                write(*,*) j,o,r,X4(i,j,o,r)
+                                elseif (inp%order == 2) then
+                                    X3 = reshape(Xtot(:,l2),[3,3,3])
+                                    do i=1,3
+                                        do j=1,3
+                                            do o=1,3
+                                                write(*,*) i,j,o, X3(i,j,o)
+                                            enddo
+                                        enddo
+                                    end do
+                                endif
+                            else if (inp%linres == 'she') then
+                                if (inp%order == 1) then
+                                    X3 = reshape(Xtot(:,l2),[3,3,3])
+                                    do i=1,3
+                                        write(*,*) 'spin_component', i
+                                        do j=1,3
+                                            write(*,*) X3(i,j,:)
+                                        end do
+                                        write(*,*)
+                                    end do
+                                elseif (inp%order == 2) then
+                                    X4 = reshape(Xtot(:,l2),[3,3,3,3])
+                                    do i=1,3
+                                        write(*,*) 'spin_component', i
+                                        do j=1,3
+                                            do o=1,3
+                                                do r=1,3
+                                                    write(*,*) j,o,r,X4(i,j,o,r)
+                                                end do
                                             end do
                                         end do
                                     end do
-                                end do
-                            endif
-                        end if
-                        write(*,*)
+                                endif
+                            end if
+                            write(*,*)
+                        end do
                     end do
                 end do
             end do
@@ -286,6 +292,7 @@ subroutine calculate_response(inp,model)
         write(*,*) 'gamma:', inp%params%gammas(:)
         write(*,*) 'Ef:', inp%params%Efs(:)
         write(*,*) 'Formulas:', inp%params%formulas(:)
+        write(*,*) 'Omegas:', inp%params%omegas(:)
         write(*,*) 'Epsilon:', inp%eps
         write(*,*) 'Temperature:', inp%T
         if (inp%n_projs_inp > 0) then
@@ -329,9 +336,14 @@ subroutine calculate_response(inp,model)
             write(*,*) inp%params%projs(i)
         end do
 
+        write(*,*) 'Omega: '
+        do i=1,inp%params%n_omegas
+            write(*,*) inp%params%omegas(i)
+        end do
+
         do l=1,inp%n_params
             par = inp%params%get(l)
-            write(*,*) 'Param: ', par(1),par(3),par(2),par(4)
+            write(*,*) 'Param: ', par(1),par(3),par(2),par(4),par(5)
             do i=1,inp%n_X
                 write(*,*) Xtot(i,l)
             end do

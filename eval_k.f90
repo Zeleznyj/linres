@@ -114,13 +114,14 @@ subroutine response_k(k,model,inp,X,times)
     integer :: n_wann
     integer :: n_gam,nEf
     integer :: n_projs
+    integer :: n_omegas
     integer :: n_op1,n_op12
-    integer :: i,j,l,m,n,q,l2
+    integer :: i,j,l,m,n,q,l2,itr_omg
     real(dp) :: t
     real(dp), allocatable :: Xlinres(:,:)
     real(dp), allocatable :: Xboltz2(:,:,:)
-    integer :: var(4),formula,gam_l
-    real(dp) :: gam,Ef
+    integer :: var(5),formula,gam_l,omg_l
+    real(dp) :: gam,Ef,omg
     integer :: atom
     logical, allocatable :: calculated(:)
 
@@ -326,6 +327,8 @@ subroutine response_k(k,model,inp,X,times)
         gam = inp%params%gammas(gam_l)
         !gam = inp%params%gamma(l)
         atom = inp%params%proj(l)
+        omg_l = var(5)
+        omg = inp%params%omegas(omg_l)
 
         !calculate only if this hasn't been previously calculated
         if (calculated(l)) cycle
@@ -342,9 +345,11 @@ subroutine response_k(k,model,inp,X,times)
             do i=1,inp%params%n_gammas
                 !All the projections are calculated together so these have to be properly distributed
                 do j=1,inp%params%n_projs
-                    l2 = inp%params%get_r([var(1),var(2),i,j])
-                    X(:,l2) = reshape(Xlinres((j-1)*3+1:(j-1)*3+n_op12,:),[inp%n_X]) * gam / inp%params%gammas(i)
-                    calculated(l2) = .true.
+                    do itr_omg = 1, inp%params%n_omegas
+                        l2 = inp%params%get_r([var(1),var(2),i,j,itr_omg])
+                        X(:,l2) = reshape(Xlinres((j-1)*3+1:(j-1)*3+n_op12,:),[inp%n_X]) * gam / inp%params%gammas(i)
+                        calculated(l2) = .true.
+                    end do
                 end do
             end do
 
@@ -361,19 +366,30 @@ subroutine response_k(k,model,inp,X,times)
             do i=1,inp%params%n_gammas
                 !All the projections are calculated together so these have to be properly distributed
                 do j=1,inp%params%n_projs
-                    l2 = inp%params%get_r([var(1),var(2),i,j])
-                    X(:,l2) = reshape(Xboltz2((j-1)*3+1:(j-1)*3+n_op12,:,:),[inp%n_X]) / inp%params%gammas(i)**2
-                    calculated(l2) = .true.
+                    do itr_omg = 1, inp%params%n_omegas
+                        l2 = inp%params%get_r([var(1),var(2),i,j,itr_omg])
+                        X(:,l2) = reshape(Xboltz2((j-1)*3+1:(j-1)*3+n_op12,:,:),[inp%n_X]) / inp%params%gammas(i)**2
+                        calculated(l2) = .true.
+                    end do
                 end do
             end do
-
+        !for this formula, we have to consider frequency dependence
+        else if ( any( formula == [101,102]) ) then
+            Xlinres(:,:) = linres_eval(gam,Ef,w,op1_ele,vk_ele,formula,inp%zero_cutoff,inp%eps,omega=omg)
+            do j=1,inp%params%n_projs
+                l2 = inp%params%get_r([var(1),var(2),var(3),j,var(5)])
+                X(:,l2) = reshape(Xlinres((j-1)*3+1:(j-1)*3+n_op12,:),[inp%n_X])
+                calculated(l2) = .true.
+            end do
         !other formulas need to be calculated separately for each gamma
         else
             Xlinres(:,:) = linres_eval(gam,Ef,w,op1_ele,vk_ele,formula,inp%zero_cutoff,inp%eps)
             do j=1,inp%params%n_projs
-                l2 = inp%params%get_r([var(1),var(2),var(3),j])
-                X(:,l2) = reshape(Xlinres((j-1)*3+1:(j-1)*3+n_op12,:),[inp%n_X])
-                calculated(l2) = .true.
+                do itr_omg = 1, inp%params%n_omegas
+                    l2 = inp%params%get_r([var(1),var(2),var(3),j,itr_omg])
+                    X(:,l2) = reshape(Xlinres((j-1)*3+1:(j-1)*3+n_op12,:),[inp%n_X])
+                    calculated(l2) = .true.
+                end do
             end do
         endif
         
@@ -395,7 +411,7 @@ subroutine response_k(k,model,inp,X,times)
 
 end subroutine
 
-function linres_eval(gam,Ef,w,mat1,mat2,formula,zero_cutoff,eps,T) result(x)
+function linres_eval(gam,Ef,w,mat1,mat2,formula,zero_cutoff,eps,T,omega) result(x)
     !--------------------------------------------------------------------------
     !Evaluates the interband linear response formula at point k.
     !
@@ -412,6 +428,7 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,zero_cutoff,eps,T) result(x)
     real(dp), intent(in) :: zero_cutoff
     real(dp), intent(in), optional :: eps
     real(dp), intent(in), optional :: T
+    real(dp), intent(in), optional :: omega
 
     real(dp), allocatable :: x(:,:)
 
@@ -498,8 +515,6 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,zero_cutoff,eps,T) result(x)
                     !otherwise this would result in NaNs
                     if ( abs(w(n)-w(m)) / abs(w(n)+w(m)) > zero_cutoff * machine_eps ) then
                         f =  gam * (w(m)-w(n)) / ( ((Ef-w(n))**2 + gam**2) * ((Ef-w(m))**2 + gam**2) )
-                        f2 = 2 * gam / ( (w(n)-w(m)) * ((Ef-w(m))**2 + gam**2) )
-                        f3 = 2 / (w(n)-w(m))**2 * dimag(log((w(m)-Ef-ii*gam) / (w(n)-Ef-ii*gam)))
                         do i=1,nmat1
                             do j=1,nmat2
                                 x(i,j) = x(i,j) - dimag(mat1(n,m,i)*mat2(m,n,j)) * (f + f2 + f3) 
@@ -510,7 +525,59 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,zero_cutoff,eps,T) result(x)
             end do
         end do
         x = x * eele * hbar / (2*pi)
-
+    
+    ! Real part without effective mass term (so, Drude peak is disregarded)
+    elseif (formula == 101) then
+        machine_eps = epsilon(machine_eps)
+        if (.not. present(omega)) then
+            stop 'frequency omega is undefined'
+        endif
+        if (omega < zero_cutoff * machine_eps) then
+            stop 'frequency omega is too small'
+        endif
+        do n=1,n_wann
+            if ( w(n) > Ef ) then
+            ! n is an unoccupied state
+                do m=1,n_wann
+                    if ( w(m) <= Ef ) then
+                    ! m is an occupied state
+                        f =  gam / ( (omega -w(n)+w(m))**2 + gam**2 )
+                        do i=1,nmat1
+                            do j=1,nmat2
+                                x(i,j) = x(i,j) + dreal(mat1(n,m,i)*mat2(m,n,j)) * f 
+                            end do
+                        end do 
+                    endif
+                enddo
+            endif
+        end do
+        x = x * eele * hbar
+    ! Kerr effect
+    elseif (formula == 102) then
+        machine_eps = epsilon(machine_eps)
+        if (.not. present(omega)) then
+            stop 'frequency omega is undefined'
+        endif
+        if (omega < zero_cutoff * machine_eps) then
+            stop 'frequency omega is too small'
+        endif
+        do n=1,n_wann
+            if ( w(n) > Ef ) then
+            ! n is an unoccupied state
+                do m=1,n_wann
+                    if ( w(m) <= Ef ) then
+                    ! m is an occupied state
+                        f =  gam / (omega*( (omega -w(n)+w(m))**2 + gam**2 ))
+                        do i=1,nmat1
+                            do j=1,nmat2
+                                x(i,j) = x(i,j) + dimag(mat1(n,m,i)*mat2(m,n,j)) * f 
+                            end do
+                        end do 
+                    endif
+                enddo
+            endif
+        end do
+        x = x * eele * hbar
     elseif (formula /= 0) then
         stop 'wrong intraband switch'
     endif
