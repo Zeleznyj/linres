@@ -541,7 +541,7 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,zero_cutoff,eps,T,omega) result(
                 do m=1,n_wann
                     if ( w(m) <= Ef ) then
                     ! m is an occupied state
-                        f =  gam / ( (omega -w(n)+w(m))**2 + gam**2 )
+                        f =  gam / (omega*( (omega -w(n)+w(m))**2 + gam**2 ))
                         do i=1,nmat1
                             do j=1,nmat2
                                 x(i,j) = x(i,j) + dreal(mat1(n,m,i)*mat2(m,n,j)) * f 
@@ -551,7 +551,7 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,zero_cutoff,eps,T,omega) result(
                 enddo
             endif
         end do
-        x = x * eele * hbar
+        x = x * (-eele) * hbar
     ! Kerr effect
     elseif (formula == 102) then
         machine_eps = epsilon(machine_eps)
@@ -577,7 +577,7 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,zero_cutoff,eps,T,omega) result(
                 enddo
             endif
         end do
-        x = x * eele * hbar
+        x = x * (-eele) * hbar
     elseif (formula /= 0) then
         stop 'wrong intraband switch'
     endif
