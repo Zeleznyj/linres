@@ -528,7 +528,7 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,zero_cutoff,eps,T,omega) result(
         end do
         x = x * eele * hbar / (2*pi)
     
-    ! Real part without effective mass term (so, Drude peak is disregarded)
+    ! Real part without intra-band term (so, Drude peak is disregarded)
     elseif (formula == 101) then
         machine_eps = epsilon(machine_eps)
         if (.not. present(omega)) then
@@ -554,7 +554,7 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,zero_cutoff,eps,T,omega) result(
             endif
         end do
         x = x * (-eele) * hbar
-    ! Kerr effect
+    ! Imaginary part
     elseif (formula == 102) then
         machine_eps = epsilon(machine_eps)
         if (.not. present(omega)) then
