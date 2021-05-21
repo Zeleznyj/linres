@@ -538,12 +538,12 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,zero_cutoff,eps,T,omega) result(
             stop 'frequency omega is too small'
         endif
         do n=1,n_wann
-            if ( w(n) > Ef ) then
-            ! n is an unoccupied state
+            if ( w(n) <= Ef ) then
+            ! n is an occupied state
                 do m=1,n_wann
-                    if ( w(m) <= Ef ) then
-                    ! m is an occupied state
-                        f =  gam / (omega*( (omega -w(n)+w(m))**2 + gam**2 ))
+                    if ( w(m) > Ef ) then
+                    ! m is an unoccupied state
+                        f =  gam / (omega*( (omega -w(m)+w(n))**2 + gam**2 ))
                         do i=1,nmat1
                             do j=1,nmat2
                                 x(i,j) = x(i,j) + dreal(mat1(n,m,i)*mat2(m,n,j)) * f 
@@ -564,12 +564,12 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,zero_cutoff,eps,T,omega) result(
             stop 'frequency omega is too small'
         endif
         do n=1,n_wann
-            if ( w(n) > Ef ) then
-            ! n is an unoccupied state
+            if ( w(n) <= Ef ) then
+            ! n is an occupied state
                 do m=1,n_wann
-                    if ( w(m) <= Ef ) then
-                    ! m is an occupied state
-                        f =  gam / (omega*( (omega -w(n)+w(m))**2 + gam**2 ))
+                    if ( w(m) > Ef ) then
+                    ! m is an unoccupied state
+                        f =  gam / (omega*( (omega + w(n) - w(m))**2 + gam**2 ))
                         do i=1,nmat1
                             do j=1,nmat2
                                 x(i,j) = x(i,j) + dimag(mat1(n,m,i)*mat2(m,n,j)) * f 
