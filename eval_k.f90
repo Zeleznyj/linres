@@ -374,7 +374,7 @@ subroutine response_k(k,model,inp,X,times)
                 end do
             end do
         !for this formula, we have to consider frequency dependence
-        else if ( any( formula == [101,102]) ) then
+        else if ( any( formula == [101,102,103,104]) ) then
             Xlinres(:,:) = linres_eval(gam,Ef,w,op1_ele,vk_ele,formula,inp%zero_cutoff,inp%eps,omega=omg)
             do j=1,inp%params%n_projs
                 l2 = inp%params%get_r([var(1),var(2),var(3),j,var(5)])
@@ -434,7 +434,7 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,zero_cutoff,eps,T,omega) result(
 
     integer :: i,j,n,m,n_wann
     integer :: nmat1,nmat2
-    real(dp) :: f,f2,f3
+    real(dp) :: f,f2,f3,w_nm,inv_w_nm
     complex(dp), allocatable :: vec1(:),vec2(:),vec3(:),vec4(:)
     complex(dp), allocatable :: mat3(:,:)
     real(dp) :: machine_eps
@@ -580,6 +580,70 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,zero_cutoff,eps,T,omega) result(
             endif
         end do
         x = x * (-eele) * hbar
+    ! Anothor formula for real-part interband optical conductivity 
+    ! (heavier than 101, but more precise in low energy and finite gamma region)
+    elseif (formula == 103) then
+        machine_eps = epsilon(machine_eps)
+        if (.not. present(omega)) then
+            stop 'frequency omega is undefined'
+        endif
+        do n=1,n_wann
+            if ( w(n) <= Ef ) then
+            ! n is an occupied state
+                do m=1,n_wann
+                    if ( w(m) > Ef ) then
+                    ! m is an unoccupied state
+                        w_nm=w(n)-w(m)
+                        if ( abs(w_nm) / abs(w(n)+w(m)) > zero_cutoff * machine_eps ) then
+                            inv_w_nm=w_nm/(w_nm**2+gam**2)
+                            ! f = 1._dp/( w_nm * ( (omega + w_nm)**2 + gam**2 ) ) 
+                            ! f2= 1._dp/( w_nm * ( (omega - w_nm)**2 + gam**2 ) ) 
+                            f = inv_w_nm/( (omega - w_nm)**2 + gam**2 ) 
+                            f2= inv_w_nm/( (omega + w_nm)**2 + gam**2 ) 
+                            do i=1,nmat1
+                                do j=1,nmat2
+                                    x(i,j) = x(i,j) + f * ( (omega - w_nm)*dimag(mat2(n,m,j)*mat1(m,n,i)) - gam*dreal(mat2(n,m,j)*mat1(m,n,i)) ) &
+                                                    + f2* ( (omega + w_nm)*dimag(mat1(n,m,i)*mat2(m,n,j)) - gam*dreal(mat1(n,m,i)*mat2(m,n,j)) )
+                                end do
+                            end do 
+                        endif
+                    endif
+                enddo
+            endif
+        end do
+        x = x * (-eele) * hbar
+    ! Anothor formula for imag-part interband optical conductivity 
+    ! (heavier than 102, but more precise in low energy and finite gamma region)
+    elseif (formula == 104) then
+        machine_eps = epsilon(machine_eps)
+        if (.not. present(omega)) then
+            stop 'frequency omega is undefined'
+        endif
+        do n=1,n_wann
+            if ( w(n) <= Ef ) then
+            ! n is an occupied state
+                do m=1,n_wann
+                    if ( w(m) > Ef ) then
+                    ! m is an unoccupied state
+                        w_nm=w(n)-w(m)
+                        if ( abs(w_nm) / abs(w(n)+w(m)) > zero_cutoff * machine_eps ) then
+                            ! f = 1._dp/( w_nm * ( (omega + w_nm)**2 + gam**2 ) ) 
+                            ! f2= 1._dp/( w_nm * ( (omega - w_nm)**2 + gam**2 ) ) 
+                            inv_w_nm=w_nm/(w_nm**2+gam**2)
+                            f = inv_w_nm/( (omega - w_nm)**2 + gam**2 ) 
+                            f2= inv_w_nm/( (omega + w_nm)**2 + gam**2 ) 
+                            do i=1,nmat1
+                                do j=1,nmat2
+                                    x(i,j) = x(i,j) - f * ( (omega - w_nm)*dreal(mat2(n,m,j)*mat1(m,n,i)) + gam*dimag(mat2(n,m,j)*mat1(m,n,i)) ) &
+                                                    - f2* ( (omega + w_nm)*dreal(mat1(n,m,i)*mat2(m,n,j)) + gam*dimag(mat1(n,m,i)*mat2(m,n,j)) )
+                                end do
+                            end do 
+                        endif
+                    endif
+                enddo
+            endif
+        end do
+        x = x * (-eele) * hbar 
     elseif (formula /= 0) then
         stop 'wrong intraband switch'
     endif

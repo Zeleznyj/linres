@@ -520,7 +520,7 @@ subroutine test(self,mode)
 
     !omega
     if (mode2 == 'linres' ) then
-        if ( any (self%params%formulas == [101,102])) then
+        if ( any (self%params%formulas == [101,102,103,104])) then
             if ( self%params%n_omegas == 1 ) then
                 if ( self%params%omegas(1) == 0._dp ) stop 'Omega must be specified if formulas 101 and 102 are used'
             end if
@@ -808,7 +808,7 @@ function get_formula_order(n_for) result(order)
     integer, intent(in) :: n_for
     integer :: order
     
-    if (any(n_for == [1,2,3,11,12,101,102])) order = 1
+    if (any(n_for == [1,2,3,11,12,101,102,103,104])) order = 1
 
     if (any(n_for == [21,22,23])) order = 2
 
