@@ -69,8 +69,8 @@ subroutine init(self)
     integer :: startpoint 
     integer :: x
     integer :: l_orb
-    character(50) :: detect
-    character(50) :: detective
+    character(256) :: detect
+    character(256) :: detective
     type(json_file) :: json
     character(len=:), allocatable :: ham_filename
     logical :: found,found2
@@ -98,23 +98,52 @@ subroutine init(self)
     endif
 
     open(newunit=u, file=ham_filename, status='old')
-   
-    do i=1, 3
-       read(u,*) 
+    ! Read hamdata
+    ! Lattice vectors
+    do
+        read(u,'(a)') detect
+        if (detect=='lattice_vectors:') then
+            do i=1, 3
+                read(u,*) latt_vecs(:,i)
+                self%latt_vecs(:,i)=latt_vecs(:,i)*bohr
+            end do
+            exit
+        end if
     end do
-    do i=1, 3
-        read(u,*) latt_vecs(:,i)
-        self%latt_vecs(:,i)=latt_vecs(:,i)*bohr
+    ! Num of Wannier basis
+    do
+        read(u,'(a)') detect
+        if (detect=='nwan:') then    
+            read(u,*) self%n_wann
+            exit
+        end if
     end do
-    do i=1, 9
-        read(u,*)
+    ! Num of spin
+    do
+        read(u,'(a)') detect
+        if (detect=='nspin:') then    
+            read(u,*) self%nspin
+            exit
+        end if
     end do
-    read(u,*) self%n_wann
-    read(u,*)
-    read(u,*) self%nspin
-    if (self%nspin == 2) then
-        self%n_wann = 2 * self%n_wann
-    endif
+
+    ! FPLO18 
+    ! do i=1, 3
+    !    read(u,*) 
+    ! end do
+    ! do i=1, 3
+    !     read(u,*) latt_vecs(:,i)
+    !     self%latt_vecs(:,i)=latt_vecs(:,i)*bohr
+    ! end do
+    ! do i=1, 9
+    !     read(u,*)
+    ! end do
+    ! read(u,*) self%n_wann
+    ! read(u,*)
+    ! read(u,*) self%nspin
+    ! if (self%nspin == 2) then
+    !     self%n_wann = 2 * self%n_wann
+    ! endif
     
     if (self%nspin == 1) then
         self%num_orb = self%n_wann**2
@@ -122,16 +151,27 @@ subroutine init(self)
         self%num_orb = self%n_wann**2 / 2
     endif
 
-
     allocate(self%len_orb(self%num_orb))
     self%len_orb(:)=0_dp
     self%n_orb = self%n_wann
 
-    if (self%nspin == 1) then
-        startpoint = 2 * self%n_wann + 22
-    else
-        startpoint = 2 * self%n_wann/2 + 22
-    endif
+    ! if (self%nspin == 1) then
+    !     startpoint = 2 * self%n_wann + 22
+    ! else
+    !     startpoint = 2 * self%n_wann/2 + 22
+    ! endif
+
+    rewind u
+    ! Find start point for Tij
+    startpoint = 0
+    do
+        read(u,'(a)') detect
+        if (detect == 'Tij, Hij:') then
+            startpoint=startpoint
+            exit
+        endif
+        startpoint=startpoint+1
+    enddo
 
     rewind u
     do i=1, startpoint
