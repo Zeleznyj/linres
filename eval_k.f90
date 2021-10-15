@@ -120,7 +120,7 @@ subroutine response_k(k,model,inp,X,times)
     real(dp) :: t
     real(dp), allocatable :: Xlinres(:,:)
     real(dp), allocatable :: Xboltz2(:,:,:)
-    integer :: var(5),formula,gam_l,omg_l
+    integer :: var(5),formula,gam_l,omg_l, tmp(5)
     real(dp) :: gam,Ef,omg
     integer :: atom
     logical, allocatable :: calculated(:)
@@ -346,7 +346,8 @@ subroutine response_k(k,model,inp,X,times)
                 !All the projections are calculated together so these have to be properly distributed
                 do j=1,inp%params%n_projs
                     do itr_omg = 1, inp%params%n_omegas
-                        l2 = inp%params%get_r([var(1),var(2),i,j,itr_omg])
+                        tmp=[var(1),var(2),i,j,itr_omg]
+                        l2 = inp%params%get_r(tmp)
                         X(:,l2) = reshape(Xlinres((j-1)*3+1:(j-1)*3+n_op12,:),[inp%n_X]) * gam / inp%params%gammas(i)
                         calculated(l2) = .true.
                     end do
@@ -367,7 +368,8 @@ subroutine response_k(k,model,inp,X,times)
                 !All the projections are calculated together so these have to be properly distributed
                 do j=1,inp%params%n_projs
                     do itr_omg = 1, inp%params%n_omegas
-                        l2 = inp%params%get_r([var(1),var(2),i,j,itr_omg])
+                        tmp=[var(1),var(2),i,j,itr_omg]
+                        l2 = inp%params%get_r(tmp)
                         X(:,l2) = reshape(Xboltz2((j-1)*3+1:(j-1)*3+n_op12,:,:),[inp%n_X]) / inp%params%gammas(i)**2
                         calculated(l2) = .true.
                     end do
@@ -377,7 +379,8 @@ subroutine response_k(k,model,inp,X,times)
         else if ( any( formula == [101,102,103,104]) ) then
             Xlinres(:,:) = linres_eval(gam,Ef,w,op1_ele,vk_ele,formula,inp%zero_cutoff,inp%eps,omega=omg)
             do j=1,inp%params%n_projs
-                l2 = inp%params%get_r([var(1),var(2),var(3),j,var(5)])
+                tmp=[var(1),var(2),var(3),j,var(5)]
+                l2 = inp%params%get_r(tmp)
                 X(:,l2) = reshape(Xlinres((j-1)*3+1:(j-1)*3+n_op12,:),[inp%n_X])
                 calculated(l2) = .true.
             end do
@@ -386,7 +389,8 @@ subroutine response_k(k,model,inp,X,times)
             Xlinres(:,:) = linres_eval(gam,Ef,w,op1_ele,vk_ele,formula,inp%zero_cutoff,inp%eps)
             do j=1,inp%params%n_projs
                 do itr_omg = 1, inp%params%n_omegas
-                    l2 = inp%params%get_r([var(1),var(2),var(3),j,itr_omg])
+                    tmp=[var(1),var(2),var(3),j,itr_omg]
+                    l2 = inp%params%get_r(tmp)
                     X(:,l2) = reshape(Xlinres((j-1)*3+1:(j-1)*3+n_op12,:),[inp%n_X])
                     calculated(l2) = .true.
                 end do

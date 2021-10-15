@@ -508,24 +508,22 @@ subroutine test(self,mode)
         endif
     endif
 
-    !epsilon and T
-    if (mode2 == 'linres' ) then
-        if ( any (self%params%formulas == 1)) then
-            if ( self%eps == -1._dp ) stop 'Epsilon must be specified if formula 1 is used'
+    !check epsilon, T and omega
+    do i=1, size(self%params%formulas)
+        if (mode2 == 'linres' ) then
+            if ( self%params%formulas(i) == 1) then
+                if ( self%eps == -1._dp ) stop 'Epsilon must be specified if formula 1 is used'
+            endif
+            if ( any (self%params%formulas(i) == [3,21,22,23])) then
+                if ( self%T == -1._dp ) stop 'temperature must be specified if formulas 3,21,22,23 are used'
+            endif
+            if ( any (self%params%formulas(i) == [101,102,103,104])) then
+                if ( self%params%n_omegas == 1 ) then
+                    if ( self%params%omegas(1) == 0._dp ) stop 'Omega must be specified if formulas [101,102,103,104] are used'
+                end if
+            endif
         endif
-        if ( any (self%params%formulas == [3,21,22,23])) then
-            if ( self%T == -1._dp ) stop 'temperature must be specified if formulas 3,21,22,23 are used'
-        endif
-    endif
-
-    !omega
-    if (mode2 == 'linres' ) then
-        if ( any (self%params%formulas == [101,102,103,104])) then
-            if ( self%params%n_omegas == 1 ) then
-                if ( self%params%omegas(1) == 0._dp ) stop 'Omega must be specified if formulas 101 and 102 are used'
-            end if
-        endif
-    endif
+    end do
 
     !projections
     if (mode2 == 'linres' ) then
