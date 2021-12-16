@@ -75,9 +75,9 @@ subroutine calculate_k_resolved_para(inp,model)
             elseif (normal == 2) then
                 nk1 = nk(1)
                 nk2 = nk(3)
-            elseif (normal == 2) then
+            elseif (normal == 3) then
                 nk1 = nk(1)
-                nk2 = nk(1)
+                nk2 = nk(2)
             endif
 
             if ( inp%mode == 'k_resolved' ) then
