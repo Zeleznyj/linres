@@ -77,6 +77,17 @@ function get_unit_conversion_factor(inp,model) result(f)
             f = f * eele
         endif
         !X = X * 10**8 /2 / (2*pi)**3
+    elseif (inp%linres == 'ohe' ) then
+        !Convert the velocity from Ang/s to m/s
+        f = f  * 1e-10_dp
+        !This gives the result in h/Ohm/m, but we want hbar/e/Ohm/cm
+        !so we need to mulitply by e and convert m to cm
+        !We want the result in the units of hbar/e / cm / Omega
+        if (inp%order == 1) then
+            f = f * eele / 1e2_dp
+        else if (inp%order == 2) then
+            f = f * eele
+        endif
     !elseif (inp%linres == 'cond2') then
         !just need to include the 2pi^3 factor which is missing in the integral
         !X = X 
@@ -91,7 +102,7 @@ subroutine calculate_response(inp,model)
     type(input_type), intent(in) :: inp 
     class(gen_model), allocatable, intent(in) :: model
 
-    integer :: i,j,l,m,n,o,q,r,s,l2,par(5)
+    integer :: i,j,l,m,n,o,q,r,s,l2,par(5),tmp_par(5)
     real(dp), allocatable :: X(:,:), X_t(:,:)
     real(dp), allocatable :: Xtot(:,:), Xtot_t(:,:)
     real(dp) :: t1,t2,t3,t4
@@ -197,6 +208,8 @@ subroutine calculate_response(inp,model)
                 write(*,*) 'Conductivity in units of 1/(Ohm*cm)'
             elseif (inp%linres == 'she' .or. inp%linres == 'she2') then
                 write(*,*) 'SHE in units of hbar/e/Omega/cm'
+            elseif (inp%linres == 'ohe') then
+                write(*,*) 'OHE in units of hbar/e/Omega/cm'
             endif
         elseif (inp%order == 2) then
             if (inp%linres == 'cond') then
@@ -231,7 +244,8 @@ subroutine calculate_response(inp,model)
                                 write(*,*)
                                 write(*,*) 'Omega:', inp%params%omegas(s)
                             endif
-                            l2 = inp%params%get_r([m,q,l,n,s])
+                            tmp_par=[m,q,l,n,s]
+                            l2 = inp%params%get_r(tmp_par)
                             if (inp%linres == 'cond' .or. inp%linres == 'cisp') then
                                 if (inp%order == 1) then
                                     X2 = reshape(Xtot(:,l2),[3,3])
@@ -249,7 +263,7 @@ subroutine calculate_response(inp,model)
                                         enddo
                                     end do
                                 endif
-                            else if (inp%linres == 'she') then
+                            else if (any(inp%linres == ['she','ohe'])) then
                                 if (inp%order == 1) then
                                     X3 = reshape(Xtot(:,l2),[3,3,3])
                                     do i=1,3

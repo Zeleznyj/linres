@@ -106,11 +106,11 @@ subroutine response_k(k,model,inp,X,times)
 
     complex(dp), allocatable :: Hk(:,:)
     complex(dp), allocatable :: vk(:,:,:),vk_dk(:,:,:,:)
-    complex(dp), allocatable :: smat(:,:,:)
+    complex(dp), allocatable :: smat(:,:,:), lmat(:,:,:)
     real(dp), allocatable :: w(:)
     complex(dp), allocatable :: vk_ele(:,:,:),vk_dk_ele(:,:,:,:)
     complex(dp), allocatable :: op1_ele(:,:,:)
-    complex(dp), allocatable :: svmat(:,:)
+    complex(dp), allocatable :: svmat(:,:), lvmat(:,:)
     integer :: n_wann
     integer :: n_gam,nEf
     integer :: n_projs
@@ -134,6 +134,7 @@ subroutine response_k(k,model,inp,X,times)
 
     n_wann = model%n_orb
     allocate(svmat(n_wann,n_wann))
+    allocate(lvmat(n_wann,n_wann))
 
     !timing7<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
@@ -191,7 +192,7 @@ subroutine response_k(k,model,inp,X,times)
 
     !n_op1 is the number of first operators in the linear response formula
     n_op1 = inp%n_op1
-    if (inp%linres == 'she') then
+    if (any(inp%linres == ['she','ohe'])) then
         n_op12 = 9
     elseif (any(inp%linres == ['cond','cisp'])) then
         n_op12 = 3
@@ -295,6 +296,33 @@ subroutine response_k(k,model,inp,X,times)
                 call gemm(vk(:,:,j),smat(:,:,i),svmat,alpha=dcmplx(0.5_dp),beta=dcmplx(0))
                 call gemm(smat(:,:,i),vk(:,:,j),svmat,alpha=dcmplx(0.5_dp),beta=dcmplx(1))
                 call mat_ele(svmat,Hk,op1_ele(:,:,3*(j-1)+i))
+            end do
+        end do
+    else if ( inp%linres == 'ohe' ) then
+        !for OHE the first operator is l*v
+
+        !timing3<<<<<<<<<<<<<<<<<<<<
+        if (present(times)) then
+            t = mpi_wtime() 
+            times(3,1) = times(3,1) + t
+        endif
+        !timing3>>>>>>>>>>>>>>>>>>>>
+
+        call model%create_lmat(k,lmat)
+
+        !timing3<<<<<<<<<<<<<<<<<<<<
+        if (present(times)) then
+            t = mpi_wtime() 
+            times(3,2) = times(3,2) + t
+        endif
+        !timing3>>>>>>>>>>>>>>>>>>>>
+
+        do i=1,3
+            do j=1,3
+                !calculates 1/2 of anticommutator of l and v
+                call gemm(vk(:,:,j),lmat(:,:,i),lvmat,alpha=dcmplx(0.5_dp),beta=dcmplx(0))
+                call gemm(lmat(:,:,i),vk(:,:,j),lvmat,alpha=dcmplx(0.5_dp),beta=dcmplx(1))
+                call mat_ele(lvmat,Hk,op1_ele(:,:,3*(j-1)+i))
             end do
         end do
     endif

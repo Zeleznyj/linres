@@ -98,6 +98,129 @@ subroutine rotate_spin_matrix(smat,s_rot_axis,s_rot_angle,projs,atom)
     end do
 end subroutine
 
+function factorial(n) result(f)
+!--------------------------------------------------------------------------
+!Returns the factorial of n.
+!--------------------------------------------------------------------------
+    integer, intent(in) :: n
+    real(dp) :: f
+    integer :: i
+    f = 1.0_dp
+    do i=1,n
+        f = f * i
+    end do
+end function
+
+function WignerD(l, m1, m2, beta) result (d)
+    real(dp) :: d
+    integer, intent(in) :: l, m1, m2
+    real(dp), intent(in) :: beta
+    real(dp) :: factor
+    real(dp) :: sum, numerator, denominator
+    real(dp) :: sinb, cosb
+    integer :: nu, maxnu, minnu
+
+    factor = sqrt(factorial(l+m1)*factorial(l-m1) &
+         & *factorial(l+m2)*factorial(l-m2))
+
+    sinb = sin(beta/2)
+    cosb = cos(beta/2)
+
+    sum = 0.0_dp
+    minnu = max(0, -m1+m2)
+    maxnu = min(l-m1, l+m2)
+    do nu=minnu, maxnu, 1
+       numerator = cosb**(2*l-m1+m2-2*nu) * sinb**(2*nu+m1-m2)
+       denominator = factorial(l-m1-nu) * factorial(l+m2-nu) &
+            & * factorial(nu) * factorial(nu+m1-m2)
+       sum = sum + (-1)**(nu-m1+m2) * numerator / denominator
+    end do
+
+    d = factor * sum
+end function WignerD
+
+subroutine rotate_orbital_matrix(lmat,l_theta,l_phi,lnums,projs,atom)
+    !--------------------------------------------------------------------------
+    !Rotates the orbital angular momentum matrices with Euler angles theta and phi (gamma=0).
+    !(Ref. A.R. Edmonds, "Angular Momentum in Quantum Mechanics: Revised Ed.", Chapter 4, 1968)
+    !
+    ! matrices.
+    !Args:
+    !   smat: the spin matrices. This is overwritten on output
+    !   l_theta: the polar rotation angle
+    !   l_phi: the azimuthal rotation angle
+    !   lnums: the list of orbital angular momentum numbers
+    !   projs: defines projections on atoms (Unimplemented)
+    !   atom: atom on which the projection is done (Unimplemented)
+    !Returns:
+    !   smat: the rotated spin matrix
+    !--------------------------------------------------------------------------
+    complex(dp), intent(inout) :: lmat(:,:,:)
+    real(dp), intent(in) :: l_theta,l_phi
+    integer, intent(in) :: lnums(:)
+    type(projs_type), optional, intent(in) :: projs
+    integer, optional, intent(in) :: atom
+
+    integer :: n_wann,i,orb
+    integer :: l, il, m1, lm1, m2, lm2,iwan,n_lblock,ilb,lsize,idim
+    integer, allocatable :: lblock_begin(:)
+    real(dp) :: small_d
+    complex(dp) :: val, img=(0._dp,1._dp)
+    complex(dp), allocatable  :: I_mat(:,:), rot_l(:,:)
+
+    ! write(*,*) 'Start rotation of orbital angular momentum matrices'
+    ! write(*,*) 'theta', l_theta, 'phi', l_phi
+    n_wann = size(lmat,1)
+    ! write(*,*) 'n_wann',n_wann
+    n_lblock=0
+    i=1
+    do
+        n_lblock=n_lblock+1
+        i=i+2*(2*lnums(i)+1)
+        if (i > n_wann) exit
+    end do
+    ! write(*,*) 'n_lblock',n_lblock
+    allocate(lblock_begin(n_lblock))
+    lblock_begin(1)=1
+    do i=2,n_lblock
+        lblock_begin(i)=lblock_begin(i-1)+(2*lnums(lblock_begin(i-1)*2)+1)
+    end do
+    ! write(*,*) 'lblock_begin',lblock_begin
+
+    if (abs(l_theta)>1.0d-12) then
+
+        do ilb=1, n_lblock
+            iwan=lblock_begin(ilb)*2-1
+            ! Generate rotation matrix of L-subspace
+            if (allocated(rot_l)) deallocate(rot_l)
+            lsize=2*lnums(iwan)+1
+            ! write(*,*) 'iwan',iwan, 'l',lnums(iwan), 'lsize',lsize
+            allocate(rot_l(lsize,lsize))
+            rot_l=(0._dp,0._dp)
+
+            l = lnums(iwan)
+            do m1=-l, l, 1
+                lm1 = l+m1+1
+                do m2=-l, l, 1
+                    lm2 = l+m2+1
+    
+                    small_d = WignerD(l, m1, m2, l_theta)
+                    val = exp(-img*l_phi*m1) * small_d
+                    rot_l(lm1, lm2)=val
+                end do
+            end do
+            ! write(*,*) 'rot_l=',lnums(iwan),rot_l
+            ! write(*,*) iwan+1,iwan+2*lsize
+            ! write(*,*)lmat(iwan+1:iwan+2*lsize:2,iwan+1:iwan+2*lsize:2,3)
+            do idim=1,3
+                lmat(iwan:iwan+2*lsize-1:2,iwan:iwan+2*lsize-1:2,idim)=matmul(lmat(iwan:iwan+2*lsize-1:2,iwan:iwan+2*lsize-1:2,idim),rot_l)
+                lmat(iwan+1:iwan+2*lsize:2,iwan+1:iwan+2*lsize:2,idim)=matmul(lmat(iwan+1:iwan+2*lsize:2,iwan+1:iwan+2*lsize:2,idim),rot_l)
+            end do
+        end do
+    end if
+    ! stop 'DEBUG'
+end subroutine
+
 function Fermi_Dirac_d1(E,Ef,T,tres) result(f)
     !--------------------------------------------------------------------------
     !First derivative of the Fermi-Dirac distribution function

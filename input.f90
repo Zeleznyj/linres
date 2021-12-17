@@ -448,18 +448,18 @@ subroutine def_derived_vars(self)
         self%n_op1 = self%params%n_projs*3
     else if (self%linres == 'cond') then
         self%n_op1 = 3
-    else if (self%linres == 'she') then
+    else if (any(self%linres == ['she','ohe'])) then
         self%n_op1 = 9
     endif
 
     if ( self%order == 1 ) then
-        if (self%linres == 'she') then
+        if (any(self%linres == ['she','ohe'])) then
             self%n_X = 27
         else
             self%n_X = 9
         endif
     else if (self%order == 2 ) then
-        if (self%linres == 'she') then
+        if (any(self%linres == ['she','ohe'])) then
             self%n_X = 27*3
         else
             self%n_X = 27
@@ -482,8 +482,8 @@ subroutine test(self,mode)
     if ( mode2 == 'linres' ) then
         if ( self%linres == 'None' ) stop 'Calc must be defined.'
         !if (.not. any((/ 'cond','cisp','she'/) == self%linres)) then
-        if (.not. any( [ character(len=5) ::  'cond','cisp','she' ] == self%linres)) then
-            stop 'calc must be one of cond, cisp, she'
+        if (.not. any( [ character(len=5) ::  'cond','cisp','she','ohe' ] == self%linres)) then
+            stop 'calc must be one of cond, cisp, she, ohe'
         endif
     endif
 
@@ -529,6 +529,7 @@ subroutine test(self,mode)
     if (mode2 == 'linres' ) then
         if ( self%n_projs_inp > 0 .and. ( self%linres == 'cond' .or. &
                                      self%linres == 'she' .or. & 
+                                     self%linres == 'ohe' .or. & 
                                      self%linres == 'cond2') ) then
             stop 'Projections only allowed for cisp.'
         endif
@@ -818,7 +819,7 @@ function get_tensor_rank(inp) result(rank)
 
     if (inp%linres == 'cisp' .or. inp%linres == 'cond') then
         rank = 1
-    elseif (inp%linres == 'she') then
+    elseif (any(inp%linres == ['she','ohe'])) then
         rank = 2
     endif
     rank = rank + inp%order

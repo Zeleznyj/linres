@@ -14,6 +14,7 @@ type, abstract :: gen_model
         procedure(create_vk_dk_Int), deferred :: create_vk_dk
         procedure(def_projs_Int), deferred :: def_projs
         procedure :: get_latt_vecs
+        procedure :: create_lmat
 end type
 
 abstract interface 
@@ -72,6 +73,15 @@ contains
         real(dp) :: latt_vecs(3,3)
 
         call read_structure(latt_vecs)
+    end subroutine
+
+    subroutine create_lmat(self,k,lmat,atom)
+        class(gen_model) :: self
+        real(dp), intent(in) :: k(3)
+        complex(dp), allocatable, intent(out) :: lmat(:,:,:)
+        integer, optional, intent(in) :: atom
+
+        stop "Orbital angular momentum is not implemented"
     end subroutine
 
 end module

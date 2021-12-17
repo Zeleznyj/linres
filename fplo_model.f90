@@ -8,7 +8,7 @@ use constants
 use input
 use blas95
 use json_module
-use funcs, only: test_projs,rotate_spin_matrix
+use funcs, only: test_projs,rotate_spin_matrix,rotate_orbital_matrix
 
 implicit none
 type, extends (gen_model) :: fplo_model
@@ -30,6 +30,7 @@ type, extends (gen_model) :: fplo_model
     logical :: projs_defined
     real(dp) :: q_axis(3)
     real(dp) :: latt_vecs(3,3)
+    integer, allocatable :: main_quants(:),azimuth_quants(:), mag_quants(:),spin_quants(:)
     
     contains
         procedure :: init
@@ -40,6 +41,7 @@ type, extends (gen_model) :: fplo_model
         procedure :: create_vk_dk
         procedure :: fourrier_trans
         procedure :: get_latt_vecs => get_latt_vecs_fplo
+        procedure :: create_lmat => create_lmat_fplo
 end type
 
 contains
@@ -77,6 +79,7 @@ subroutine init(self)
     real(dp) :: rot_angle_t
     real(dp), allocatable :: q_axis_t(:)
     integer :: current_spin
+    character(256) :: line
 
     json = parse_input()
     call json%get('model.fplo.hamiltonian_file',ham_filename,found)
@@ -127,24 +130,49 @@ subroutine init(self)
         end if
     end do
 
-    ! FPLO18 
-    ! do i=1, 3
-    !    read(u,*) 
-    ! end do
-    ! do i=1, 3
-    !     read(u,*) latt_vecs(:,i)
-    !     self%latt_vecs(:,i)=latt_vecs(:,i)*bohr
-    ! end do
-    ! do i=1, 9
-    !     read(u,*)
-    ! end do
-    ! read(u,*) self%n_wann
-    ! read(u,*)
-    ! read(u,*) self%nspin
-    ! if (self%nspin == 2) then
-    !     self%n_wann = 2 * self%n_wann
-    ! endif
-    
+    ! Orbital quantization number
+    allocate(self%main_quants(self%n_wann))
+    allocate(self%azimuth_quants(self%n_wann))
+    allocate(self%mag_quants(self%n_wann))
+    allocate(self%spin_quants(self%n_wann))
+    do
+        read(u,'(a)') detect
+        if (detect=='wannames:') then
+            do i=1, self%n_wann
+                read(u,'(a)') line
+                ! write(*,*) line 
+                ! Get orbital charactor from line, ex. Pt1 6s+0up
+                j=index(line," ")+1
+                read(line(j:j),*) self%main_quants(i)
+                select case(line(j+1:j+1))
+                    case('s')
+                        self%azimuth_quants(i)=0
+                    case('p')
+                        self%azimuth_quants(i)=1
+                    case('d')
+                        self%azimuth_quants(i)=2
+                    case('f')
+                        self%azimuth_quants(i)=3
+                    case default
+                        stop 'wrong orbital charactor'
+                end select
+                read(line(j+2:j+3),*) self%mag_quants(i)
+                select case(line(j+4:j+4))
+                    case('u')
+                        self%spin_quants(i)=1
+                    case('d')
+                        self%spin_quants(i)=-1
+                    case default
+                        stop 'wrong spin charactor'
+                end select
+                ! write (*,*) self%main_quants(i),self%azimuth_quants(i),self%mag_quants(i),self%spin_quants(i)
+            end do
+            exit
+        end if
+    end do
+
+
+    ! num_orb: number of combinations of orbitals
     if (self%nspin == 1) then
         self%num_orb = self%n_wann**2
     else
@@ -553,6 +581,129 @@ subroutine def_projs(self,projs)
         stop 'Projs need to always include both spin-up and spin-down orbitals: &
             the projections must be pairs of orb,orb+1.'
     endif
+end subroutine
+
+subroutine create_lmat_fplo(self,k,lmat,atom)
+    !--------------------------------------------------------------------------
+    !Defines the matrix of the orbital-operator
+    !
+    !Notes: 
+    !   Assumes that.
+    !   dimensionless.
+    !
+    !Args:
+    !   n_wann: magnitude of the Hamiltonian
+    !   atom(optional): number of atom on which the orbital-operator is projected
+    !       if atom is not present, no projection is done
+    !   projs(optional): must be present if atom is present. defines how the 
+    !       wannier orbitals are localized, which defines how the projections are
+    !       done. This is outputed by read_projs (Unimplemented)
+    !
+    !Returns:
+    !   lmat: all three components of the Hamiltonian
+    !--------------------------------------------------------------------------
+    class(fplo_model) :: self
+    real(dp), intent(in) :: k(3)
+    complex(dp), allocatable, intent(out) :: lmat(:,:,:)
+    integer, optional, intent(in) :: atom
+
+    type(projs_type) :: projs
+
+    integer :: i,j,orb,n_wann,atom_index
+    real(dp) :: eul_angle(2)
+    real(dp) :: new_z(3)
+    real(dp) :: lplus,lminus,l,m
+    logical :: rotate
+
+    complex(dp), allocatable :: temp(:,:)
+    complex(dp) val
+
+    if ((.not. present(atom)) .or. (atom == 0)) then
+        atom_index = 0
+    else
+        atom_index = atom
+    end if
+
+    if (atom_index /= 0) then
+        if (.not. self%projs_defined) then
+            stop 'projs must be defined to use projections'
+        end if
+        projs = self%projs
+    end if
+
+    n_wann = self%n_orb
+
+    allocate(lmat(n_wann,n_wann,3))
+    lmat(:,:,:) = 0._dp
+    
+    do i=1,n_wann
+        l=self%azimuth_quants(i)
+        m=self%mag_quants(i)
+        !  l_z
+        lmat(i,i,3) = m
+        !  l_x, l_y
+        if (i <= n_wann-2) then
+            lplus = sqrt(l*(l+1._dp)-m*(m+1._dp))
+            lmat(i,i+2,1) = lplus*0.5_dp
+            lmat(i,i+2,2) = lplus*(0._dp,-1._dp)*0.5_dp
+        end if 
+        if (i >2) then
+            l=self%azimuth_quants(i)
+            m=self%mag_quants(i)
+            lminus = sqrt(l*(l+1._dp)-m*(m-1._dp))
+            lmat(i,i-2,1) = lminus*0.5_dp
+            lmat(i,i-2,2) = lminus*(0._dp,1._dp)*0.5_dp
+        end if 
+    end do
+
+    ! >>>>>>>>> For debugging >>>>>>
+    ! allocate(temp(n_wann,n_wann))
+    ! temp=matmul(lmat(:,:,3),lmat(:,:,3))
+    ! temp=temp+matmul(lmat(:,:,2),lmat(:,:,2))
+    ! temp=temp+matmul(lmat(:,:,1),lmat(:,:,1))
+    ! write(*,*) 'l^2'
+    ! do i=1,n_wann
+    !     write(*,*) i,temp(i,i)
+    ! end do
+    ! write(*,*) 'lmat_x'
+    ! write(*,*) lmat(25:30:2,25:30:2,1)
+    ! write(*,*) 'lmat_y'
+    ! write(*,*) lmat(25:30:2,25:30:2,2)
+    ! write(*,*) 'lmat_z'
+    ! write(*,*) lmat(25:30:2,25:30:2,3)
+    ! temp(:,:) = 0._dp
+    ! temp=matmul(lmat(:,:,1),lmat(:,:,2))
+    ! temp=temp-matmul(lmat(:,:,2),lmat(:,:,1))
+    ! write(*,*) 'l_x*l_y-l_y*l_x'
+    ! do i=1,n_wann
+    !     write(*,*) i,temp(i,i)
+    ! end do
+    ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+
+    rotate = .true.
+    if (rotate) then
+        !rotate the spin matrices
+        !in FPLO the quantization axis is always rotated to 001
+        !The way this is done is according to the source code of FPLO:
+        !First: rotate along z axis by eul_angle(1)
+        !Second: rotate along new y axis by eul_angle(2)
+        !The euler angles are defined below
+        eul_angle(2)=acos(min(max(-1.0_dp,self%q_axis(3)),1.0_dp))
+        eul_angle(1)=atan2(self%q_axis(2),self%q_axis(1))
+        if (atom_index == 0) then
+            call rotate_orbital_matrix(lmat,eul_angle(2),eul_angle(1),self%azimuth_quants)
+        else
+            call rotate_orbital_matrix(lmat,eul_angle(2),eul_angle(1),self%azimuth_quants,projs,atom)
+        endif
+    endif
+    ! write(*,*) '************ Rotation ****************'
+    ! write(*,*) 'lmat_x'
+    ! write(*,*) lmat(25:30:2,25:30:2,1)
+    ! write(*,*) 'lmat_y'
+    ! write(*,*) lmat(25:30:2,25:30:2,2)
+    ! write(*,*) 'lmat_z'
+    ! write(*,*) lmat(25:30:2,25:30:2,3)
+    ! stop 'debug'
 end subroutine
 
 subroutine create_vk_dk(self,k,vk_dk)
