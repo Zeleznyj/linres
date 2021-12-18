@@ -53,6 +53,10 @@ function get_unit_conversion_factor(inp,model) result(f)
         !the unit cell volume is in angstrom so this has to be converted to m
         f = f * vol * 1e-30_dp / 2 
         !X = X * vol * 1e-10_dp / 2  / eV
+    elseif (inp%linres == 'oree') then
+        ! Orbital Rashba Edelsterin effect
+        ! the unit cell volume is in angstrom so this has to be converted to m
+        f = f * vol * 1e-30_dp
     elseif (inp%linres == 'cond') then
         !convert to units 1/Omega/cm
         !in the calculation A is just velocity operator so we need to add factor -e
@@ -204,6 +208,8 @@ subroutine calculate_response(inp,model)
         if (inp%order == 1) then
             if (inp%linres == 'cisp') then
                 write(*,*) 'CISP in units of hbar*m/V'
+            elseif (inp%linres == 'oree') then
+                    write(*,*) 'Orbital Rashba-Edelsterin effect in units of hbar*m/V'
             elseif (inp%linres == 'cond') then
                 write(*,*) 'Conductivity in units of 1/(Ohm*cm)'
             elseif (inp%linres == 'she' .or. inp%linres == 'she2') then
@@ -246,7 +252,7 @@ subroutine calculate_response(inp,model)
                             endif
                             tmp_par=[m,q,l,n,s]
                             l2 = inp%params%get_r(tmp_par)
-                            if (inp%linres == 'cond' .or. inp%linres == 'cisp') then
+                            if (any(inp%linres == ['cond','cisp','oree'])) then
                                 if (inp%order == 1) then
                                     X2 = reshape(Xtot(:,l2),[3,3])
                                     do i =1,3

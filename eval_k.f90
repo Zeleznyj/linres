@@ -194,7 +194,7 @@ subroutine response_k(k,model,inp,X,times)
     n_op1 = inp%n_op1
     if (any(inp%linres == ['she','ohe'])) then
         n_op12 = 9
-    elseif (any(inp%linres == ['cond','cisp'])) then
+    elseif (any(inp%linres == ['cond','cisp','oree'])) then
         n_op12 = 3
     endif
 
@@ -267,7 +267,26 @@ subroutine response_k(k,model,inp,X,times)
             !timing4>>>>>>>>>>>>>>>>>>>>
 
         end do
+    else if ( inp%linres == 'oree' ) then
+        !for SHE the first operator is l
+            !timing3<<<<<<<<<<<<<<<<<<<<
+        if (present(times)) then
+            t = mpi_wtime() 
+            times(3,1) = times(3,1) + t
+        endif
+        !timing3>>>>>>>>>>>>>>>>>>>>
 
+        call model%create_lmat(k,lmat)
+
+        !timing3<<<<<<<<<<<<<<<<<<<<
+        if (present(times)) then
+            t = mpi_wtime() 
+            times(3,2) = times(3,2) + t
+        endif
+        !timing3>>>>>>>>>>>>>>>>>>>>
+        do i =1,3
+            call mat_ele(lmat(:,:,i),Hk,op1_ele(:,:,i))
+        end do
     else if (inp%linres == 'cond') then
         !for conductivit the first operator is just the velocity operator
         op1_ele = vk_ele
@@ -325,6 +344,7 @@ subroutine response_k(k,model,inp,X,times)
                 call mat_ele(lvmat,Hk,op1_ele(:,:,3*(j-1)+i))
             end do
         end do
+        
     endif
 
     if ( any(inp%params%formulas == 22) .or. any(inp%params%formulas == 23)) then

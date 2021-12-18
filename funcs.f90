@@ -166,7 +166,7 @@ subroutine rotate_orbital_matrix(lmat,l_theta,l_phi,lnums,projs,atom)
     integer, allocatable :: lblock_begin(:)
     real(dp) :: small_d
     complex(dp) :: val, img=(0._dp,1._dp)
-    complex(dp), allocatable  :: I_mat(:,:), rot_l(:,:)
+    complex(dp), allocatable  :: I_mat(:,:), rot_l(:,:), full_rot_l(:,:)
 
     ! write(*,*) 'Start rotation of orbital angular momentum matrices'
     ! write(*,*) 'theta', l_theta, 'phi', l_phi
@@ -188,7 +188,8 @@ subroutine rotate_orbital_matrix(lmat,l_theta,l_phi,lnums,projs,atom)
     ! write(*,*) 'lblock_begin',lblock_begin
 
     if (abs(l_theta)>1.0d-12) then
-
+        allocate(full_rot_l(n_wann,n_wann))
+        full_rot_l = 0._dp
         do ilb=1, n_lblock
             iwan=lblock_begin(ilb)*2-1
             ! Generate rotation matrix of L-subspace
@@ -209,14 +210,20 @@ subroutine rotate_orbital_matrix(lmat,l_theta,l_phi,lnums,projs,atom)
                     rot_l(lm1, lm2)=val
                 end do
             end do
+            full_rot_l(iwan:iwan+2*lsize-1:2,iwan:iwan+2*lsize-1:2) = rot_l
+            full_rot_l(iwan+1:iwan+2*lsize:2,iwan+1:iwan+2*lsize:2) = rot_l
             ! write(*,*) 'rot_l=',lnums(iwan),rot_l
             ! write(*,*) iwan+1,iwan+2*lsize
             ! write(*,*)lmat(iwan+1:iwan+2*lsize:2,iwan+1:iwan+2*lsize:2,3)
-            do idim=1,3
-                lmat(iwan:iwan+2*lsize-1:2,iwan:iwan+2*lsize-1:2,idim)=matmul(lmat(iwan:iwan+2*lsize-1:2,iwan:iwan+2*lsize-1:2,idim),rot_l)
-                lmat(iwan+1:iwan+2*lsize:2,iwan+1:iwan+2*lsize:2,idim)=matmul(lmat(iwan+1:iwan+2*lsize:2,iwan+1:iwan+2*lsize:2,idim),rot_l)
-            end do
+            ! do idim=1,3
+            !     lmat(iwan:iwan+2*lsize-1:2,iwan:iwan+2*lsize-1:2,idim)=matmul(lmat(iwan:iwan+2*lsize-1:2,iwan:iwan+2*lsize-1:2,idim),rot_l)
+            !     lmat(iwan+1:iwan+2*lsize:2,iwan+1:iwan+2*lsize:2,idim)=matmul(lmat(iwan+1:iwan+2*lsize:2,iwan+1:iwan+2*lsize:2,idim),rot_l)
+            ! end do
         end do
+        do idim=1,3
+            lmat(:,:,idim)=matmul(lmat(:,:,idim),full_rot_l)
+        end do
+        ! write(*,*) lmat(26:30:2,26:30:2)
     end if
     ! stop 'DEBUG'
 end subroutine

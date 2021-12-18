@@ -446,7 +446,7 @@ subroutine def_derived_vars(self)
 
     if (self%linres == 'cisp') then
         self%n_op1 = self%params%n_projs*3
-    else if (self%linres == 'cond') then
+    else if (any(self%linres == ['cond','oree'])) then
         self%n_op1 = 3
     else if (any(self%linres == ['she','ohe'])) then
         self%n_op1 = 9
@@ -482,8 +482,8 @@ subroutine test(self,mode)
     if ( mode2 == 'linres' ) then
         if ( self%linres == 'None' ) stop 'Calc must be defined.'
         !if (.not. any((/ 'cond','cisp','she'/) == self%linres)) then
-        if (.not. any( [ character(len=5) ::  'cond','cisp','she','ohe' ] == self%linres)) then
-            stop 'calc must be one of cond, cisp, she, ohe'
+        if (.not. any( [ character(len=5) ::  'cond','cisp','she','ohe','oree' ] == self%linres)) then
+            stop 'calc must be one of cond, cisp, she, ohe, oree'
         endif
     endif
 
@@ -817,7 +817,7 @@ function get_tensor_rank(inp) result(rank)
     type(input_type), intent(in) :: inp
     integer :: rank
 
-    if (inp%linres == 'cisp' .or. inp%linres == 'cond') then
+    if (any(inp%linres == ['cisp','cond','oree'])) then
         rank = 1
     elseif (any(inp%linres == ['she','ohe'])) then
         rank = 2
