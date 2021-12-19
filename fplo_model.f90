@@ -657,27 +657,12 @@ subroutine create_lmat_fplo(self,k,lmat,atom)
     end do
 
     ! >>>>>>>>> For debugging >>>>>>
-    ! allocate(temp(n_wann,n_wann))
-    ! temp=matmul(lmat(:,:,3),lmat(:,:,3))
-    ! temp=temp+matmul(lmat(:,:,2),lmat(:,:,2))
-    ! temp=temp+matmul(lmat(:,:,1),lmat(:,:,1))
-    ! write(*,*) 'l^2'
-    ! do i=1,n_wann
-    !     write(*,*) i,temp(i,i)
-    ! end do
     ! write(*,*) 'lmat_x'
     ! write(*,*) lmat(25:30:2,25:30:2,1)
     ! write(*,*) 'lmat_y'
     ! write(*,*) lmat(25:30:2,25:30:2,2)
     ! write(*,*) 'lmat_z'
     ! write(*,*) lmat(25:30:2,25:30:2,3)
-    ! temp(:,:) = 0._dp
-    ! temp=matmul(lmat(:,:,1),lmat(:,:,2))
-    ! temp=temp-matmul(lmat(:,:,2),lmat(:,:,1))
-    ! write(*,*) 'l_x*l_y-l_y*l_x'
-    ! do i=1,n_wann
-    !     write(*,*) i,temp(i,i)
-    ! end do
     ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
 
     rotate = .true.
@@ -691,11 +676,13 @@ subroutine create_lmat_fplo(self,k,lmat,atom)
         eul_angle(2)=acos(min(max(-1.0_dp,self%q_axis(3)),1.0_dp))
         eul_angle(1)=atan2(self%q_axis(2),self%q_axis(1))
         if (atom_index == 0) then
-            call rotate_orbital_matrix(lmat,eul_angle(2),eul_angle(1),self%azimuth_quants)
+            call rotate_orbital_matrix(lmat,-eul_angle(2),-eul_angle(1),self%azimuth_quants)
         else
-            call rotate_orbital_matrix(lmat,eul_angle(2),eul_angle(1),self%azimuth_quants,projs,atom)
+            call rotate_orbital_matrix(lmat,-eul_angle(2),-eul_angle(1),self%azimuth_quants,projs,atom)
         endif
     endif
+
+    ! >>>>>>>>> For debugging >>>>>>
     ! write(*,*) '************ Rotation ****************'
     ! write(*,*) 'lmat_x'
     ! write(*,*) lmat(25:30:2,25:30:2,1)
@@ -703,6 +690,7 @@ subroutine create_lmat_fplo(self,k,lmat,atom)
     ! write(*,*) lmat(25:30:2,25:30:2,2)
     ! write(*,*) 'lmat_z'
     ! write(*,*) lmat(25:30:2,25:30:2,3)
+    ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
     ! stop 'debug'
 end subroutine
 

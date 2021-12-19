@@ -123,6 +123,7 @@ subroutine calculate_response(inp,model)
     real(dp), allocatable :: Xcond2(:,:,:)
     integer :: X_rank
     real(dp), allocatable :: X2(:,:),X3(:,:,:),X4(:,:,:,:)
+    real(dp) :: tmp_out(3)
 
     times = 0_dp
 
@@ -257,7 +258,8 @@ subroutine calculate_response(inp,model)
                                     X2 = reshape(Xtot(:,l2),[3,3])
                                     do i =1,3
                                         !write(*,*) (Xlinres((n-1)*3+i,j),j=1,3)
-                                        write(*,*) X2(i,:)
+                                        tmp_out= X2(i,:)
+                                        write(*,*) tmp_out
                                     end do
                                 elseif (inp%order == 2) then
                                     X3 = reshape(Xtot(:,l2),[3,3,3])
@@ -275,7 +277,8 @@ subroutine calculate_response(inp,model)
                                     do i=1,3
                                         write(*,*) 'spin_component', i
                                         do j=1,3
-                                            write(*,*) X3(i,j,:)
+                                            tmp_out= X3(i,j,:)
+                                            write(*,*) tmp_out
                                         end do
                                         write(*,*)
                                     end do

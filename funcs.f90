@@ -141,8 +141,10 @@ end function WignerD
 
 subroutine rotate_orbital_matrix(lmat,l_theta,l_phi,lnums,projs,atom)
     !--------------------------------------------------------------------------
-    !Rotates the orbital angular momentum matrices with Euler angles theta and phi (gamma=0).
-    !(Ref. A.R. Edmonds, "Angular Momentum in Quantum Mechanics: Revised Ed.", Chapter 4, 1968)
+    ! Rotates the orbital angular momentum matrices with Euler angles theta and phi (gamma=0).
+    ! L'=D^-1*L*D where D is the rotation matrix of sperical harmonics.
+    !(See A.R. Edmonds, "Angular Momentum in Quantum Mechanics: Revised Ed.", Chapter 4, 1968)
+    ! Since we rotate the full space, this routine is applicable to a non-local orbital matrix.
     !
     ! matrices.
     !Args:
@@ -166,12 +168,12 @@ subroutine rotate_orbital_matrix(lmat,l_theta,l_phi,lnums,projs,atom)
     integer, allocatable :: lblock_begin(:)
     real(dp) :: small_d
     complex(dp) :: val, img=(0._dp,1._dp)
-    complex(dp), allocatable  :: I_mat(:,:), rot_l(:,:), full_rot_l(:,:)
+    complex(dp), allocatable  :: I_mat(:,:), rot_lsub(:,:), rot_l(:,:), temp_l(:,:)
 
-    ! write(*,*) 'Start rotation of orbital angular momentum matrices'
-    ! write(*,*) 'theta', l_theta, 'phi', l_phi
+    ! If theta is zero, we don't need to rotate the matrix
+    if (abs(l_theta) < 1.0d-12) return
+    
     n_wann = size(lmat,1)
-    ! write(*,*) 'n_wann',n_wann
     n_lblock=0
     i=1
     do
@@ -179,52 +181,50 @@ subroutine rotate_orbital_matrix(lmat,l_theta,l_phi,lnums,projs,atom)
         i=i+2*(2*lnums(i)+1)
         if (i > n_wann) exit
     end do
-    ! write(*,*) 'n_lblock',n_lblock
+    
     allocate(lblock_begin(n_lblock))
     lblock_begin(1)=1
     do i=2,n_lblock
         lblock_begin(i)=lblock_begin(i-1)+(2*lnums(lblock_begin(i-1)*2)+1)
     end do
-    ! write(*,*) 'lblock_begin',lblock_begin
 
-    if (abs(l_theta)>1.0d-12) then
-        allocate(full_rot_l(n_wann,n_wann))
-        full_rot_l = 0._dp
-        do ilb=1, n_lblock
-            iwan=lblock_begin(ilb)*2-1
-            ! Generate rotation matrix of L-subspace
-            if (allocated(rot_l)) deallocate(rot_l)
-            lsize=2*lnums(iwan)+1
-            ! write(*,*) 'iwan',iwan, 'l',lnums(iwan), 'lsize',lsize
-            allocate(rot_l(lsize,lsize))
-            rot_l=(0._dp,0._dp)
+    allocate(temp_l(n_wann,n_wann),rot_l(n_wann,n_wann))
+    rot_l = 0._dp
+    do ilb=1, n_lblock
+        iwan=lblock_begin(ilb)*2-1
+        ! Generate rotation matrix of L-subspace
+        if (allocated(rot_lsub)) deallocate(rot_lsub)
+        lsize=2*lnums(iwan)+1
+        allocate(rot_lsub(lsize,lsize))
+        rot_lsub=(0._dp,0._dp)
 
-            l = lnums(iwan)
-            do m1=-l, l, 1
-                lm1 = l+m1+1
-                do m2=-l, l, 1
-                    lm2 = l+m2+1
-    
-                    small_d = WignerD(l, m1, m2, l_theta)
-                    val = exp(-img*l_phi*m1) * small_d
-                    rot_l(lm1, lm2)=val
-                end do
+        l = lnums(iwan)
+        do m1=-l, l, 1
+            lm1 = l+m1+1
+            do m2=-l, l, 1
+                lm2 = l+m2+1
+
+                small_d = WignerD(l, m1, m2, l_theta)
+                val = exp(-img*l_phi*m1) * small_d
+                rot_lsub(lm1, lm2)=val
             end do
-            full_rot_l(iwan:iwan+2*lsize-1:2,iwan:iwan+2*lsize-1:2) = rot_l
-            full_rot_l(iwan+1:iwan+2*lsize:2,iwan+1:iwan+2*lsize:2) = rot_l
-            ! write(*,*) 'rot_l=',lnums(iwan),rot_l
-            ! write(*,*) iwan+1,iwan+2*lsize
-            ! write(*,*)lmat(iwan+1:iwan+2*lsize:2,iwan+1:iwan+2*lsize:2,3)
-            ! do idim=1,3
-            !     lmat(iwan:iwan+2*lsize-1:2,iwan:iwan+2*lsize-1:2,idim)=matmul(lmat(iwan:iwan+2*lsize-1:2,iwan:iwan+2*lsize-1:2,idim),rot_l)
-            !     lmat(iwan+1:iwan+2*lsize:2,iwan+1:iwan+2*lsize:2,idim)=matmul(lmat(iwan+1:iwan+2*lsize:2,iwan+1:iwan+2*lsize:2,idim),rot_l)
-            ! end do
         end do
-        do idim=1,3
-            lmat(:,:,idim)=matmul(lmat(:,:,idim),full_rot_l)
-        end do
-        ! write(*,*) lmat(26:30:2,26:30:2)
-    end if
+        rot_l(iwan:iwan+2*lsize-1:2,iwan:iwan+2*lsize-1:2) = rot_lsub
+        rot_l(iwan+1:iwan+2*lsize:2,iwan+1:iwan+2*lsize:2) = rot_lsub
+        ! do idim=1,3
+        !     call gemm(lmat(iwan:iwan+2*lsize-1:2,iwan:iwan+2*lsize-1:2,idim),rot_lsub,temp_l)
+        !     call gemm(rot_lsub,temp_l,lmat(iwan:iwan+2*lsize-1:2,iwan:iwan+2*lsize-1:2,idim),transa='C')
+        !     call gemm(lmat(iwan+1:iwan+2*lsize:2,iwan+1:iwan+2*lsize:2,idim),rot_lsub,temp_l)
+        !     call gemm(rot_lsub,temp_l,lmat(iwan+1:iwan+2*lsize:2,iwan+1:iwan+2*lsize:2,idim),transa='C')
+        ! end do
+    end do
+    ! do idim=1,3
+    !     lmat(:,:,idim)=matmul(lmat(:,:,idim),full_rot_l)
+    ! end do
+    do i=1,3
+        call gemm(lmat(:,:,i),rot_l,temp_l)
+        call gemm(rot_l,temp_l,lmat(:,:,i),transa='C')
+    end do
     ! stop 'DEBUG'
 end subroutine
 
