@@ -64,7 +64,7 @@ subroutine init(self)
     class(fplo_model) :: self
     
     integer :: j,a,i
-    integer :: u,n,m
+    integer :: u,n,m,l
     real(dp) :: r(3)
     real(dp) :: val(2)
     real(dp) :: latt_vecs(3,3)
@@ -124,11 +124,12 @@ subroutine init(self)
     ! Num of spin
     do
         read(u,'(a)') detect
-        if (detect=='nspin:') then    
+        if (detect=='nspin:') then
             read(u,*) self%nspin
             exit
         end if
     end do
+    self%n_wann=self%nspin*self%n_wann
 
     ! Orbital quantization number
     allocate(self%main_quants(self%n_wann))
@@ -138,39 +139,55 @@ subroutine init(self)
     do
         read(u,'(a)') detect
         if (detect=='wannames:') then
-            do i=1, self%n_wann
+            do i=1, self%n_wann/self%nspin
                 read(u,'(a)') line
                 ! write(*,*) line 
                 ! Get orbital charactor from line, ex. Pt1 6s+0up
                 j=index(line," ")+1
-                read(line(j:j),*) self%main_quants(i)
+                read(line(j:j),*) n
                 select case(line(j+1:j+1))
                     case('s')
-                        self%azimuth_quants(i)=0
+                        l=0
                     case('p')
-                        self%azimuth_quants(i)=1
+                        l=1
                     case('d')
-                        self%azimuth_quants(i)=2
+                        l=2
                     case('f')
-                        self%azimuth_quants(i)=3
+                        l=3
                     case default
                         stop 'wrong orbital charactor'
                 end select
-                read(line(j+2:j+3),*) self%mag_quants(i)
-                select case(line(j+4:j+4))
-                    case('u')
-                        self%spin_quants(i)=1
-                    case('d')
-                        self%spin_quants(i)=-1
-                    case default
-                        stop 'wrong spin charactor'
-                end select
-                ! write (*,*) self%main_quants(i),self%azimuth_quants(i),self%mag_quants(i),self%spin_quants(i)
+                read(line(j+2:j+3),*) m
+                if (self%nspin==1) then
+                    self%main_quants(i)=n
+                    self%azimuth_quants(i)=l
+                    self%mag_quants(i) = m
+                    select case(line(j+4:j+4))
+                        case('u')
+                            self%spin_quants(i)=1
+                        case('d')
+                            self%spin_quants(i)=-1
+                        case default
+                            stop 'wrong spin charactor'
+                    end select
+                else
+                    self%main_quants(2*i-1)=n
+                    self%main_quants(2*i)=n
+                    self%azimuth_quants(2*i-1)=l
+                    self%azimuth_quants(2*i)=l
+                    self%mag_quants(2*i)=m
+                    self%mag_quants(2*i-1)=m
+                    self%spin_quants(2*i-1)=1
+                    self%spin_quants(2*i)=-1
+                end if
             end do
             exit
         end if
     end do
 
+    ! do i=1, self%n_wann
+    !     write (*,*) self%main_quants(i),self%azimuth_quants(i),self%mag_quants(i),self%spin_quants(i)
+    ! end do
 
     ! num_orb: number of combinations of orbitals
     if (self%nspin == 1) then
@@ -658,11 +675,11 @@ subroutine create_lmat_fplo(self,k,lmat,atom)
 
     ! >>>>>>>>> For debugging >>>>>>
     ! write(*,*) 'lmat_x'
-    ! write(*,*) lmat(25:30:2,25:30:2,1)
+    ! write(*,*) lmat(3:8,3:8,1)
     ! write(*,*) 'lmat_y'
-    ! write(*,*) lmat(25:30:2,25:30:2,2)
+    ! write(*,*) lmat(3:8,3:8,2)
     ! write(*,*) 'lmat_z'
-    ! write(*,*) lmat(25:30:2,25:30:2,3)
+    ! write(*,*) lmat(3:8,3:8,3)
     ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
 
     rotate = .true.
@@ -685,13 +702,13 @@ subroutine create_lmat_fplo(self,k,lmat,atom)
     ! >>>>>>>>> For debugging >>>>>>
     ! write(*,*) '************ Rotation ****************'
     ! write(*,*) 'lmat_x'
-    ! write(*,*) lmat(25:30:2,25:30:2,1)
+    ! write(*,*) lmat(3:8,3:8,1)
     ! write(*,*) 'lmat_y'
-    ! write(*,*) lmat(25:30:2,25:30:2,2)
+    ! write(*,*) lmat(3:8,3:8,2)
     ! write(*,*) 'lmat_z'
-    ! write(*,*) lmat(25:30:2,25:30:2,3)
-    ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+    ! write(*,*) lmat(3:8,3:8,3)
     ! stop 'debug'
+    ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
 end subroutine
 
 subroutine create_vk_dk(self,k,vk_dk)
