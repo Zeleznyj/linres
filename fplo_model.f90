@@ -8,7 +8,7 @@ use constants
 use input
 use blas95
 use json_module
-use funcs, only: test_projs,rotate_spin_matrix,rotate_orbital_matrix
+use funcs, only: test_projs,rotate_spin_matrix,rotate_orbital_matrix,convert_sperical_to_cubic
 
 implicit none
 type, extends (gen_model) :: fplo_model
@@ -168,7 +168,7 @@ subroutine init(self)
                         case('d')
                             self%spin_quants(i)=-1
                         case default
-                            stop 'wrong spin charactor'
+                            self%spin_quants(i)=0
                     end select
                 else
                     self%main_quants(2*i-1)=n
@@ -507,7 +507,7 @@ subroutine create_smat(self,k,smat,atom)
     !   smat: all three components of the Hamiltonian
     !--------------------------------------------------------------------------
     class(fplo_model) :: self
-    real(dp), intent(in) :: k(3) 
+    real(dp), intent(in) :: k(3)
     complex(dp), allocatable, intent(out) :: smat(:,:,:)
     integer, optional, intent(in) :: atom
 
@@ -515,7 +515,7 @@ subroutine create_smat(self,k,smat,atom)
 
     integer :: i,orb,n_wann,atom_index
     real(dp) :: eul_angle(2)
-    real(dp) :: new_z(3)
+    real(dp) :: new_z(3),tmp(3)
     logical :: rotate
 
     if ((.not. present(atom)) .or. (atom == 0)) then
@@ -577,11 +577,15 @@ subroutine create_smat(self,k,smat,atom)
         eul_angle(1)=atan2(self%q_axis(2),self%q_axis(1))
         new_z = [ -sin(eul_angle(2)), 0.0_dp, cos(eul_angle(2)) ]
         if (atom_index == 0) then
-            call rotate_spin_matrix(smat,[0.0_dp,1.0_dp,0.0_dp],-eul_angle(2))
-            call rotate_spin_matrix(smat,[0.0_dp,0.0_dp,1.0_dp],-eul_angle(1))
+            tmp=[0.0_dp,1.0_dp,0.0_dp]
+            call rotate_spin_matrix(smat,tmp,-eul_angle(2))
+            tmp=[0.0_dp,0.0_dp,1.0_dp]
+            call rotate_spin_matrix(smat,tmp,-eul_angle(1))
         else
-            call rotate_spin_matrix(smat,[0.0_dp,1.0_dp,0.0_dp],-eul_angle(2),self%projs,atom_index)
-            call rotate_spin_matrix(smat,[0.0_dp,0.0_dp,1.0_dp],-eul_angle(1),self%projs,atom_index)
+            tmp=[0.0_dp,1.0_dp,0.0_dp]
+            call rotate_spin_matrix(smat,tmp,-eul_angle(2),self%projs,atom_index)
+            tmp=[0.0_dp,0.0_dp,1.0_dp]
+            call rotate_spin_matrix(smat,tmp,-eul_angle(1),self%projs,atom_index)
         endif
     endif
 
@@ -607,6 +611,7 @@ subroutine create_lmat_fplo(self,k,lmat,atom)
     !Notes: 
     !   Assumes that.
     !   dimensionless.
+    !   FPLO uses cubic-harmonics basis for orbitals.
     !
     !Args:
     !   n_wann: magnitude of the Hamiltonian
@@ -653,6 +658,7 @@ subroutine create_lmat_fplo(self,k,lmat,atom)
     allocate(lmat(n_wann,n_wann,3))
     lmat(:,:,:) = 0._dp
     
+    ! Define the orbital operator on the spherical harmonic basis
     do i=1,n_wann
         l=self%azimuth_quants(i)
         m=self%mag_quants(i)
@@ -670,21 +676,21 @@ subroutine create_lmat_fplo(self,k,lmat,atom)
             lminus = sqrt(l*(l+1._dp)-m*(m-1._dp))
             lmat(i,i-2,1) = lminus*0.5_dp
             lmat(i,i-2,2) = lminus*(0._dp,1._dp)*0.5_dp
-        end if 
+        end if
     end do
 
     ! >>>>>>>>> For debugging >>>>>>
     ! write(*,*) 'lmat_x'
-    ! write(*,*) lmat(3:8,3:8,1)
+    ! write(*,*) lmat(25:29:2,25:29:2,1)
     ! write(*,*) 'lmat_y'
-    ! write(*,*) lmat(3:8,3:8,2)
+    ! write(*,*) lmat(25:29:2,25:29:2,2)
     ! write(*,*) 'lmat_z'
-    ! write(*,*) lmat(3:8,3:8,3)
+    ! write(*,*) lmat(25:29:2,25:29:2,3)
     ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
 
     rotate = .true.
     if (rotate) then
-        !rotate the spin matrices
+        !rotate the orbital matrices
         !in FPLO the quantization axis is always rotated to 001
         !The way this is done is according to the source code of FPLO:
         !First: rotate along z axis by eul_angle(1)
@@ -707,6 +713,20 @@ subroutine create_lmat_fplo(self,k,lmat,atom)
     ! write(*,*) lmat(3:8,3:8,2)
     ! write(*,*) 'lmat_z'
     ! write(*,*) lmat(3:8,3:8,3)
+    ! stop 'debug'
+    ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+
+    ! Convert the spherical harmonic basis to the cubic harmonics basis
+    call convert_sperical_to_cubic(lmat,self%azimuth_quants)
+
+    ! >>>>>>>>> For debugging >>>>>>
+    ! write(*,*) '************ Conversion ****************'
+    ! write(*,*) 'lmat_x'
+    ! write(*,*) lmat(25:29:2,25:29:2,1)
+    ! write(*,*) 'lmat_y'
+    ! write(*,*) lmat(25:29:2,25:29:2,2)
+    ! write(*,*) 'lmat_z'
+    ! write(*,*) lmat(25:29:2,25:29:2,3)
     ! stop 'debug'
     ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
 end subroutine

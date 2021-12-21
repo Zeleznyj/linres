@@ -77,7 +77,7 @@ subroutine response_k(k,model,inp,X,times)
     !Args:
     !   k: the k points
     !   model (class(gen_model)): can be any class that extends the gen_model
-    !       class. We only need procedures for creating Hk, vk and smat from
+    !       class. We only need procedures for creating Hk, vk, lmat and smat from
     !       this class.
     !   inp (type(input_type)): the input type
     !       contains all the necessary information about parameters of the
@@ -341,10 +341,23 @@ subroutine response_k(k,model,inp,X,times)
                 !calculates 1/2 of anticommutator of l and v
                 call gemm(vk(:,:,j),lmat(:,:,i),lvmat,alpha=dcmplx(0.5_dp),beta=dcmplx(0))
                 call gemm(lmat(:,:,i),vk(:,:,j),lvmat,alpha=dcmplx(0.5_dp),beta=dcmplx(1))
+                ! >>>>>>>>> For debugging >>>>>>
+                ! write(*,*) 'j, i', j, i
+                ! write(*,*) 'l^i'
+                ! write(*,*) lmat(25:29:2,25:29:2,i)
+                ! write(*,*) 'v_j'
+                ! write(*,*) vk(25:29:2,25:29:2,j)
+                ! write(*,*) 'lv_j^i'
+                ! write(*,*) lvmat(25:29:2,25:29:2)
+                ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
                 call mat_ele(lvmat,Hk,op1_ele(:,:,3*(j-1)+i))
+                ! ! >>>>>>>>> For debugging >>>>>>
+                ! write(*,*) 'eigenbasis'
+                ! write(*,*) op1_ele(25:29:2,25:29:2,3*(j-1)+i)
+                ! ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
             end do
         end do
-        
+        ! stop "debug"
     endif
 
     if ( any(inp%params%formulas == 22) .or. any(inp%params%formulas == 23)) then

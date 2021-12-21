@@ -163,17 +163,18 @@ subroutine rotate_orbital_matrix(lmat,l_theta,l_phi,lnums,projs,atom)
     type(projs_type), optional, intent(in) :: projs
     integer, optional, intent(in) :: atom
 
-    integer :: n_wann,i,orb
-    integer :: l, il, m1, lm1, m2, lm2,iwan,n_lblock,ilb,lsize,idim
+    integer :: n_wann,i
+    integer :: l,  m1, lm1, m2, lm2,iwan,n_lblock,il,lsize
     integer, allocatable :: lblock_begin(:)
     real(dp) :: small_d
     complex(dp) :: val, img=(0._dp,1._dp)
-    complex(dp), allocatable  :: I_mat(:,:), rot_lsub(:,:), rot_l(:,:), temp_l(:,:)
+    complex(dp), allocatable  :: rot_lsub(:,:), rot_l(:,:), temp_l(:,:)
 
     ! If theta is zero, we don't need to rotate the matrix
     if (abs(l_theta) < 1.0d-12) return
     
     n_wann = size(lmat,1)
+    !>>>>>>>> Delimit the orbital subspace >>>>>>>>>
     n_lblock=0
     i=1
     do
@@ -187,11 +188,12 @@ subroutine rotate_orbital_matrix(lmat,l_theta,l_phi,lnums,projs,atom)
     do i=2,n_lblock
         lblock_begin(i)=lblock_begin(i-1)+(2*lnums(lblock_begin(i-1)*2)+1)
     end do
+    !<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
 
     allocate(temp_l(n_wann,n_wann),rot_l(n_wann,n_wann))
     rot_l = 0._dp
-    do ilb=1, n_lblock
-        iwan=lblock_begin(ilb)*2-1
+    do il=1, n_lblock
+        iwan=lblock_begin(il)*2-1
         ! Generate rotation matrix of L-subspace
         if (allocated(rot_lsub)) deallocate(rot_lsub)
         lsize=2*lnums(iwan)+1
@@ -211,21 +213,74 @@ subroutine rotate_orbital_matrix(lmat,l_theta,l_phi,lnums,projs,atom)
         end do
         rot_l(iwan:iwan+2*lsize-1:2,iwan:iwan+2*lsize-1:2) = rot_lsub
         rot_l(iwan+1:iwan+2*lsize:2,iwan+1:iwan+2*lsize:2) = rot_lsub
-        ! do idim=1,3
-        !     call gemm(lmat(iwan:iwan+2*lsize-1:2,iwan:iwan+2*lsize-1:2,idim),rot_lsub,temp_l)
-        !     call gemm(rot_lsub,temp_l,lmat(iwan:iwan+2*lsize-1:2,iwan:iwan+2*lsize-1:2,idim),transa='C')
-        !     call gemm(lmat(iwan+1:iwan+2*lsize:2,iwan+1:iwan+2*lsize:2,idim),rot_lsub,temp_l)
-        !     call gemm(rot_lsub,temp_l,lmat(iwan+1:iwan+2*lsize:2,iwan+1:iwan+2*lsize:2,idim),transa='C')
-        ! end do
     end do
-    ! do idim=1,3
-    !     lmat(:,:,idim)=matmul(lmat(:,:,idim),full_rot_l)
-    ! end do
     do i=1,3
         call gemm(lmat(:,:,i),rot_l,temp_l)
         call gemm(rot_l,temp_l,lmat(:,:,i),transa='C')
     end do
     ! stop 'DEBUG'
+end subroutine
+
+subroutine convert_sperical_to_cubic(lmat,lnums)
+    !--------------------------------------------------------------------------
+    ! Converts the orbital matrices from spherical to cubic basis.
+    !--------------------------------------------------------------------------
+    complex(dp), intent(inout) :: lmat(:,:,:)
+    integer, intent(in) :: lnums(:)
+    integer :: n_wann,i
+    integer :: l,im1,im2,iwan,n_lblock,il,lsize
+    integer, allocatable :: lblock_begin(:)
+    complex(dp) :: img=(0._dp,1._dp)
+    complex(dp), allocatable  :: cnv_lsub(:,:), cnv_l(:,:), temp_l(:,:)
+    real(dp) :: rt1_2=sqrt(0.5_dp), sgn
+    n_wann = size(lmat,1)
+
+    !>>>>>>>> Delimit the orbital subspace >>>>>>>>>
+    n_lblock=0
+    i=1
+    do
+        n_lblock=n_lblock+1
+        i=i+2*(2*lnums(i)+1)
+        if (i > n_wann) exit
+    end do
+    allocate(lblock_begin(n_lblock))
+    lblock_begin(1)=1
+    do i=2,n_lblock
+        lblock_begin(i)=lblock_begin(i-1)+(2*lnums(lblock_begin(i-1)*2)+1)
+    end do
+    !<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+
+    !>>>>>>>> Create the conversion matrix U >>>>>>>>>
+    allocate(temp_l(n_wann,n_wann),cnv_l(n_wann,n_wann))
+    cnv_l = 0._dp
+    do il=1, n_lblock
+        iwan=lblock_begin(il)*2-1
+        ! Generate conversion matrix of L-subspace
+        if (allocated(cnv_lsub)) deallocate(cnv_lsub)
+        l = lnums(iwan)
+        lsize=2*l+1
+        allocate(cnv_lsub(lsize,lsize))
+        cnv_lsub=(0._dp,0._dp)
+        cnv_lsub(l+1,l+1)=1._dp
+        do im1=1,l
+            im2=2*l+1-im1+1
+            sgn=(1._dp-2._dp*mod(l+1-im1,2))
+            ! im1 denote the index of |l,-m>
+            ! im2 denote the index of |l,m>
+            cnv_lsub(im1,im1)=-img*rt1_2
+            cnv_lsub(im1,im2)=rt1_2
+            cnv_lsub(im2,im1)=sgn*img*rt1_2
+            cnv_lsub(im2,im2)=sgn*rt1_2
+        end do
+        cnv_l(iwan:iwan+2*lsize-1:2,iwan:iwan+2*lsize-1:2) = cnv_lsub
+        cnv_l(iwan+1:iwan+2*lsize:2,iwan+1:iwan+2*lsize:2) = cnv_lsub
+    end do
+    !<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+    do i=1,3
+        ! U*LU
+        call gemm(lmat(:,:,i),cnv_l,temp_l)
+        call gemm(cnv_l,temp_l,lmat(:,:,i),transa='C')
+    end do
 end subroutine
 
 function Fermi_Dirac_d1(E,Ef,T,tres) result(f)
