@@ -15,6 +15,7 @@ type, abstract :: gen_model
         procedure(def_projs_Int), deferred :: def_projs
         procedure :: get_latt_vecs
         procedure :: create_lmat
+        procedure :: create_fulllmat
 end type
 
 abstract interface 
@@ -82,6 +83,17 @@ contains
         integer, optional, intent(in) :: atom
 
         stop "Orbital angular momentum is not implemented"
+    end subroutine
+
+    subroutine create_fulllmat(self,k,vk_ele,w,evecs,lmat,atom)
+        class(gen_model) :: self
+        real(dp), intent(in) :: k(3)
+        real(dp), intent(in) :: w(:)
+        complex(dp), intent(in) :: vk_ele(:,:,:), evecs(:,:)
+        complex(dp), allocatable, intent(out) :: lmat(:,:,:)
+        integer, optional, intent(in) :: atom
+
+        stop "Full (inter+intra)-atomic orbital angular momentum is not implemented"
     end subroutine
 
 end module

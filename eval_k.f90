@@ -5,7 +5,7 @@ use mpi
 use constants
 use input
 use generic_model
-use funcs, only: Fermi_Dirac_d1,Fermi_Dirac_d2
+use funcs, only: Fermi_Dirac_d1,Fermi_Dirac_d2,Check_OAM_Argebra
 implicit none
 private
 public :: eigen, mat_ele,response_k
@@ -192,9 +192,9 @@ subroutine response_k(k,model,inp,X,times)
 
     !n_op1 is the number of first operators in the linear response formula
     n_op1 = inp%n_op1
-    if (any(inp%linres == ['she','ohe'])) then
+    if (any(inp%linres == ['she','ohe','fullohe'])) then
         n_op12 = 9
-    elseif (any(inp%linres == ['cond','cisp','oree'])) then
+    elseif (any(inp%linres == ['cond','cisp','oree','fulloree'])) then
         n_op12 = 3
     endif
 
@@ -287,6 +287,26 @@ subroutine response_k(k,model,inp,X,times)
         do i =1,3
             call mat_ele(lmat(:,:,i),Hk,op1_ele(:,:,i))
         end do
+    else if ( inp%linres == 'fulloree' ) then
+        !for SHE the first operator is l
+            !timing3<<<<<<<<<<<<<<<<<<<<
+        if (present(times)) then
+            t = mpi_wtime() 
+            times(3,1) = times(3,1) + t
+        endif
+        !timing3>>>>>>>>>>>>>>>>>>>>
+
+        call model%create_fulllmat(k,vk_ele,w,Hk,op1_ele)
+
+        !timing3<<<<<<<<<<<<<<<<<<<<
+        if (present(times)) then
+            t = mpi_wtime() 
+            times(3,2) = times(3,2) + t
+        endif
+        !timing3>>>>>>>>>>>>>>>>>>>>
+        ! do i =1,3
+        !     call mat_ele(lmat(:,:,i),Hk,op1_ele(:,:,i))
+        ! end do
     else if (inp%linres == 'cond') then
         !for conductivit the first operator is just the velocity operator
         op1_ele = vk_ele
@@ -341,23 +361,73 @@ subroutine response_k(k,model,inp,X,times)
                 !calculates 1/2 of anticommutator of l and v
                 call gemm(vk(:,:,j),lmat(:,:,i),lvmat,alpha=dcmplx(0.5_dp),beta=dcmplx(0))
                 call gemm(lmat(:,:,i),vk(:,:,j),lvmat,alpha=dcmplx(0.5_dp),beta=dcmplx(1))
+
+                ! Get matrix elements
+                call mat_ele(lvmat,Hk,op1_ele(:,:,3*(j-1)+i))
+
+                write(*,*) 'j, i', j, i
+                write(*,*) 'l^i'
+                write(*,*) lmat(:,5,i)
+                write(*,*) 'v_j'
+                write(*,*) vk(5,:,j)
+                write(*,*) 'lv_j^i'
+                write(*,*) lvmat(5,5)
+            end do
+        end do
+        stop "debug"
+
+    else if ( inp%linres == 'fullohe' ) then
+        !for OHE the first operator is l*v
+
+        !timing3<<<<<<<<<<<<<<<<<<<<
+        if (present(times)) then
+            t = mpi_wtime() 
+            times(3,1) = times(3,1) + t
+        endif
+        !timing3>>>>>>>>>>>>>>>>>>>>
+
+        call model%create_fulllmat(k,vk_ele,w,Hk,lmat)
+        ! call model%create_lmat(k,smat)
+        ! call Check_OAM_Argebra(smat,n_wann)
+
+        !timing3<<<<<<<<<<<<<<<<<<<<
+        if (present(times)) then
+            t = mpi_wtime() 
+            times(3,2) = times(3,2) + t
+        endif
+        !timing3>>>>>>>>>>>>>>>>>>>>
+
+        do i=1,3
+            do j=1,3
+                !calculates 1/2 of anticommutator of l and v
+                ! Eigen-basis version
+                call gemm(vk_ele(:,:,j),lmat(:,:,i),op1_ele(:,:,3*(j-1)+i),alpha=dcmplx(0.5_dp),beta=dcmplx(0))
+                call gemm(lmat(:,:,i),vk_ele(:,:,j),op1_ele(:,:,3*(j-1)+i),alpha=dcmplx(0.5_dp),beta=dcmplx(1))
+                ! Orbital basis version
+                ! call gemm(vk(:,:,j),lmat(:,:,i),lvmat,alpha=dcmplx(0.5_dp),beta=dcmplx(0))
+                ! call gemm(lmat(:,:,i),vk(:,:,j),lvmat,alpha=dcmplx(0.5_dp),beta=dcmplx(1))
+                ! call mat_ele(lvmat,Hk,op1_ele(:,:,3*(j-1)+i))
+
                 ! >>>>>>>>> For debugging >>>>>>
                 ! write(*,*) 'j, i', j, i
-                ! write(*,*) 'l^i'
-                ! write(*,*) lmat(25:29:2,25:29:2,i)
-                ! write(*,*) 'v_j'
-                ! write(*,*) vk(25:29:2,25:29:2,j)
+                ! ! write(*,*) 'l^i'
+                ! ! write(*,*) lmat(:,5,i)
+                ! ! write(*,*) 'v_j'
+                ! ! write(*,*) vk(5,:,j)
                 ! write(*,*) 'lv_j^i'
-                ! write(*,*) lvmat(25:29:2,25:29:2)
+                ! write(*,*) lvmat(5,5)
                 ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
-                call mat_ele(lvmat,Hk,op1_ele(:,:,3*(j-1)+i))
+                ! op1_ele(:,:,3*(j-1)+i)=lvmat
+
                 ! ! >>>>>>>>> For debugging >>>>>>
                 ! write(*,*) 'eigenbasis'
-                ! write(*,*) op1_ele(25:29:2,25:29:2,3*(j-1)+i)
+                ! write(*,*) op1_ele(:,:,3*(j-1)+i)
                 ! ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
             end do
         end do
         ! stop "debug"
+    else
+        stop 'calc must be one of cond, cisp, she, ohe, oree, fullohe, fulloree'
     endif
 
     if ( any(inp%params%formulas == 22) .or. any(inp%params%formulas == 23)) then

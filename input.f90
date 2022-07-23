@@ -446,20 +446,20 @@ subroutine def_derived_vars(self)
 
     if (self%linres == 'cisp') then
         self%n_op1 = self%params%n_projs*3
-    else if (any(self%linres == ['cond','oree'])) then
+    else if (any(self%linres == ['cond','oree','fulloree'])) then
         self%n_op1 = 3
-    else if (any(self%linres == ['she','ohe'])) then
+    else if (any(self%linres == ['she','ohe', 'fullohe'])) then
         self%n_op1 = 9
     endif
 
     if ( self%order == 1 ) then
-        if (any(self%linres == ['she','ohe'])) then
+        if (any(self%linres == ['she','ohe', 'fullohe'])) then
             self%n_X = 27
         else
             self%n_X = 9
         endif
     else if (self%order == 2 ) then
-        if (any(self%linres == ['she','ohe'])) then
+        if (any(self%linres == ['she','ohe', 'fullohe'])) then
             self%n_X = 27*3
         else
             self%n_X = 27
@@ -482,9 +482,9 @@ subroutine test(self,mode)
     if ( mode2 == 'linres' ) then
         if ( self%linres == 'None' ) stop 'Calc must be defined.'
         !if (.not. any((/ 'cond','cisp','she'/) == self%linres)) then
-        if (.not. any( [ character(len=5) ::  'cond','cisp','she','ohe','oree' ] == self%linres)) then
-            stop 'calc must be one of cond, cisp, she, ohe, oree'
-        endif
+        ! if (.not. any( [ character(len=5) ::  'cond','cisp','she','ohe','oree' ] == self%linres)) then
+        !     stop 'calc must be one of cond, cisp, she, ohe, oree'
+        ! endif
     endif
 
     !model
@@ -530,6 +530,7 @@ subroutine test(self,mode)
         if ( self%n_projs_inp > 0 .and. ( self%linres == 'cond' .or. &
                                      self%linres == 'she' .or. & 
                                      self%linres == 'ohe' .or. & 
+                                     self%linres == 'fullohe' .or. & 
                                      self%linres == 'cond2') ) then
             stop 'Projections only allowed for cisp.'
         endif
@@ -817,9 +818,9 @@ function get_tensor_rank(inp) result(rank)
     type(input_type), intent(in) :: inp
     integer :: rank
 
-    if (any(inp%linres == ['cisp','cond','oree'])) then
+    if (any(inp%linres == ['cisp','cond','oree','fulloree'])) then
         rank = 1
-    elseif (any(inp%linres == ['she','ohe'])) then
+    elseif (any(inp%linres == ['she','ohe', 'fullohe'])) then
         rank = 2
     endif
     rank = rank + inp%order

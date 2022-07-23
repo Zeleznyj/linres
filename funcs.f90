@@ -221,7 +221,7 @@ subroutine rotate_orbital_matrix(lmat,l_theta,l_phi,lnums,projs,atom)
     ! stop 'DEBUG'
 end subroutine
 
-subroutine convert_sperical_to_cubic(lmat,lnums)
+subroutine convert_sperical_to_cubic(lmat,lnums,inverse)
     !--------------------------------------------------------------------------
     ! Converts the orbital matrices from spherical to cubic basis.
     !--------------------------------------------------------------------------
@@ -233,6 +233,7 @@ subroutine convert_sperical_to_cubic(lmat,lnums)
     complex(dp) :: img=(0._dp,1._dp)
     complex(dp), allocatable  :: cnv_lsub(:,:), cnv_l(:,:), temp_l(:,:)
     real(dp) :: rt1_2=sqrt(0.5_dp), sgn
+    logical, intent(in), optional :: inverse
     n_wann = size(lmat,1)
 
     !>>>>>>>> Delimit the orbital subspace >>>>>>>>>
@@ -275,7 +276,19 @@ subroutine convert_sperical_to_cubic(lmat,lnums)
         cnv_l(iwan:iwan+2*lsize-1:2,iwan:iwan+2*lsize-1:2) = cnv_lsub
         cnv_l(iwan+1:iwan+2*lsize:2,iwan+1:iwan+2*lsize:2) = cnv_lsub
     end do
-    !<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+    !<<<<<<<<<<<<<<<< Inverse transform <<<<<<<<<<<<<<<<<<<<<<<<<<
+    if (present(inverse)) then
+        if (inverse) then
+            do i=1,3
+                ! ULU*
+                call gemm(lmat(:,:,i),cnv_l,temp_l,transb='C')
+                call gemm(cnv_l,temp_l,lmat(:,:,i))
+            end do
+            return
+            stop 'End of Func' 
+        end if
+    end if
+    ! >>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>>
     do i=1,3
         ! U*LU
         call gemm(lmat(:,:,i),cnv_l,temp_l)
@@ -338,5 +351,37 @@ function Fermi_Dirac_d2(E,Ef,T,tres) result(f)
 
 end function
 
+subroutine Check_OAM_Argebra(ammat,dim)
+    complex(dp), intent(in) :: ammat(:,:,:)
+    integer, intent(in) :: dim
+    integer :: i,j
+    complex(dp), allocatable :: tmp1(:,:),tmp2(:,:),tmp3(:,:)
+    complex(dp) :: sum
+    allocate(tmp1(dim,dim))
+    allocate(tmp2(dim,dim))
+    allocate(tmp3(dim,dim))
+    write(*,*)"Trace:"
+    do i=1,3
+        sum = 0._dp
+        do j=1,dim
+            sum = sum + ammat(j,j,i)
+        end do
+        write(*,*) sum
+    end do
+    ! write(*,*) "Hermiticity"
+    ! do i=1,3
+    !     do j=1,dim
+    !         write(*,*) ammat(5,j,i)-dconjg(ammat(j,5,i))
+    !     end do
+    ! end do
+    write(*,*) "Argebra:"
+    do i=1,3
+        ! lxly
+        call gemm(ammat(:,:,i),ammat(:,:,mod(i,3)+1),tmp1)
+        call gemm(ammat(:,:,mod(i,3)+1),ammat(:,:,i),tmp2)
+        tmp3=ii*(tmp1-tmp2)-ammat(:,:,mod(i+1,3)+1)
+        write(*,*) maxval(abs(ammat(:,:,mod(i+1,3)+1)))
+    end do
+end subroutine
 
 end module

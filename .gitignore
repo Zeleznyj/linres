@@ -12,3 +12,8 @@ wiki/*
 tests/out
 .fuse_hidden*
 .nfs*
++hamdata
+input.json
+.vscode/*
+*_out*
+.gitignore

@@ -8,7 +8,7 @@ use constants
 use input
 use blas95
 use json_module
-use funcs, only: test_projs,rotate_spin_matrix,rotate_orbital_matrix,convert_sperical_to_cubic
+use funcs, only: test_projs,rotate_spin_matrix,rotate_orbital_matrix,convert_sperical_to_cubic,Check_OAM_Argebra
 
 implicit none
 type, extends (gen_model) :: fplo_model
@@ -42,6 +42,7 @@ type, extends (gen_model) :: fplo_model
         procedure :: fourrier_trans
         procedure :: get_latt_vecs => get_latt_vecs_fplo
         procedure :: create_lmat => create_lmat_fplo
+        procedure :: create_fulllmat => create_fulllmat_fplo
 end type
 
 contains
@@ -376,7 +377,7 @@ subroutine fourrier_trans(self,k,R_vec,K_mat)
     real(dp) :: r(3)
 
     if (allocated(self%exp_tot)) then
-        if (norm2(self%exp_tot_k-k) > norm2(self%exp_tot_k+k)*1e-13) then
+        if (norm2(self%exp_tot_k - k) > norm2(self%exp_tot_k + k)*1e-13) then
             calculate_exp = .true.
         else
             calculate_exp = .false.
@@ -729,6 +730,147 @@ subroutine create_lmat_fplo(self,k,lmat,atom)
     ! write(*,*) lmat(25:29:2,25:29:2,3)
     ! stop 'debug'
     ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+end subroutine
+
+
+subroutine create_fulllmat_fplo(self,k,vk_ele,w,evecs,lmat,atom)
+    !--------------------------------------------------------------------------
+    !Defines the matrix of the orbital-operator of both inter- and intra-atomic
+    !
+    !Notes: 
+    !   Assumes that.
+    !   dimensionless. Return L in unit of hbar
+    !   FPLO uses cubic-harmonics basis for orbitals.
+    !
+    !Args:
+    !   n_wann: dimension of the Hamiltonian
+    !   w: Eigenvalues
+    !   vk_ele: Velocity operators in eigen-basis (n_wann,n_wann,3)
+    !   evecs: eigen vector matrix
+    !   atom(optional): number of atom on which the orbital-operator is projected
+    !       if atom is not present, no projection is done
+    !   projs(optional): must be present if atom is present. defines how the 
+    !       wannier orbitals are localized, which defines how the projections are
+    !       done. This is outputed by read_projs (Unimplemented)
+    !
+    !Returns:
+    !   lmat: all three components of the Hamiltonian
+    !--------------------------------------------------------------------------
+    class(fplo_model) :: self
+    real(dp), intent(in) :: k(3)
+    real(dp), intent(in) :: w(:)
+    complex(dp), intent(in) :: vk_ele(:,:,:), evecs(:,:)
+    complex(dp), allocatable, intent(out) :: lmat(:,:,:)
+    integer, optional, intent(in) :: atom
+
+    type(projs_type) :: projs
+
+    integer :: i,j,q,orb,n_wann,atom_index
+    real(dp) :: factor,wqi, wqj, rtmass
+    real(dp) :: eul_angle(2)
+    real(dp) :: new_z(3)
+    logical :: rotate
+
+    complex(dp), allocatable :: temp(:,:)
+    complex(dp) val
+
+    if ((.not. present(atom)) .or. (atom == 0)) then
+        atom_index = 0
+    else
+        atom_index = atom
+    end if
+
+    if (atom_index /= 0) then
+        if (.not. self%projs_defined) then
+            stop 'projs must be defined to use projections'
+        end if
+        projs = self%projs
+    end if
+
+    n_wann = self%n_orb
+
+    allocate(lmat(n_wann,n_wann,3))
+    lmat(:,:,:) = 0._dp
+    
+    ! Eq.(5) in A.Pezo, G.Ovalle, and A.Manchon, arXiv:2201.05807v3 (2022)
+    rtmass = sqrt(emass)
+    do i=1,n_wann
+        do j=i,n_wann
+            do q=1,n_wann
+                if (q /= i .and. q/=j) then
+                    wqi = (w(q)-w(i))/rtmass
+                    wqj = (w(q)-w(j))/rtmass
+                    factor = 0.5_dp*rtmass*(wqi+wqj)*wqi*wqj/(wqi*wqi*wqj*wqj+1.e-16_dp)
+                    ! factor = 0.5_dp*emass*(1.0_dp/wqi + 1.0_dp/wqj)
+                    lmat(i,j,1) = lmat(i,j,1) + factor*dimag(vk_ele(i,q,2)*vk_ele(q,j,3) - vk_ele(i,q,3)*vk_ele(q,j,2))
+                    lmat(i,j,2) = lmat(i,j,2) + factor*dimag(vk_ele(i,q,3)*vk_ele(q,j,1) - vk_ele(i,q,1)*vk_ele(q,j,3))
+                    lmat(i,j,3) = lmat(i,j,3) + factor*dimag(vk_ele(i,q,1)*vk_ele(q,j,2) - vk_ele(i,q,2)*vk_ele(q,j,1))
+                end if
+            end do
+            lmat(j,i,1) = lmat(i,j,1)
+            lmat(j,i,2) = lmat(i,j,2)
+            lmat(j,i,3) = lmat(i,j,3)
+        end do
+    end do
+    ! write(*,*) "----- Created! >>> Check Argebra -----"
+    ! Inter-atomic OAM don't need to follow the angular momentum argebra
+    ! since they are defined an out-of-isotropic system 
+    ! call Check_OAM_Argebra(lmat,n_wann)
+
+    ! ****** Rotate L-matrix *****
+    ! Note: Maybe, this L-matrix don't have to rotate manually 
+    !       because they were obtained from velocities
+    !       which have already been rotated by FPLO code(?)
+
+    ! If we need rotation, we should convert them from eigen-basis to spherical harmonic basis 
+    ! Convert L from eigen-basis to orbital basis to rotate
+    ! (It may be an inefficient way.)
+    ! allocate(temp(n_wann,n_wann))
+    ! do i=1,3
+    !     call zgemm('N','N',n_wann,n_wann,n_wann,(1.D0,0.D0),evecs(:,:),n_wann,lmat(:,:,i),n_wann,(0.D0,0.D0),temp(:,:),n_wann)
+    !     call zgemm('N','C',n_wann,n_wann,n_wann,(1.D0,0.D0),temp(:,:),n_wann,evecs(:,:),n_wann,(0.D0,0.D0),lmat(:,:,i),n_wann)
+    ! end do
+
+    ! ! >>>>>>>>> For debugging >>>>>>
+    ! write(*,*) 'lmat_x'
+    ! write(*,*) lmat(5:14:2,5:14:2,1)
+    ! ! write(*,*) 'lmat_y'
+    ! ! write(*,*) lmat(5:14:2,5:14:2,2)
+    ! write(*,*) 'lmat_z @ cubic'
+    ! write(*,*) lmat(5:14:2,5:14:2,3)
+    ! stop 'debug1'
+    ! ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+    ! ! >>>>>>>>> For debugging >>>>>>
+    ! write(*,*) 'lmat_x'
+    ! write(*,*) lmat(5:14:2,5:14:2,1)
+    ! ! write(*,*) 'lmat_y'
+    ! ! write(*,*) lmat(5:14:2,5:14:2,2)
+    ! write(*,*) 'lmat_z @ spherical'
+    ! write(*,*) lmat(5:14:2,5:14:2,3)
+    ! ! stop 'debug1'
+    ! ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+    ! write(*,*) "----- Conv. to spherical >>> Check Argebra -----"
+    ! call Check_OAM_Argebra(lmat,n_wann)
+
+    ! rotate = .true.
+    ! if (rotate) then
+    !     call convert_sperical_to_cubic(lmat,self%azimuth_quants,inverse=.true.)
+    !     !rotate the orbital matrices
+    !     !in FPLO the quantization axis is always rotated to 001
+    !     !The way this is done is according to the source code of FPLO:
+    !     !First: rotate along z axis by eul_angle(1)
+    !     !Second: rotate along new y axis by eul_angle(2)
+    !     !The euler angles are defined below
+    !     eul_angle(2)=acos(min(max(-1.0_dp,self%q_axis(3)),1.0_dp))
+    !     eul_angle(1)=atan2(self%q_axis(2),self%q_axis(1))
+    !     if (atom_index == 0) then
+    !         call rotate_orbital_matrix(lmat,-eul_angle(2),-eul_angle(1),self%azimuth_quants)
+    !     else
+    !         call rotate_orbital_matrix(lmat,-eul_angle(2),-eul_angle(1),self%azimuth_quants,projs,atom)
+    !     endif
+    !     call convert_sperical_to_cubic(lmat,self%azimuth_quants)
+    ! endif
+ 
 end subroutine
 
 subroutine create_vk_dk(self,k,vk_dk)
