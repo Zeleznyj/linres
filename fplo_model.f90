@@ -8,7 +8,7 @@ use constants
 use input
 use blas95
 use json_module
-use funcs, only: test_projs,rotate_spin_matrix,rotate_orbital_matrix,convert_sperical_to_cubic,Check_OAM_Argebra
+use funcs, only: test_projs,rotate_spin_matrix,convert_spherical_to_cubic,check_angl_mom_algebra
 
 implicit none
 type, extends (gen_model) :: fplo_model
@@ -668,68 +668,52 @@ subroutine create_lmat_fplo(self,k,lmat,atom)
         !  l_x, l_y
         if (i <= n_wann-2) then
             lplus = sqrt(l*(l+1._dp)-m*(m+1._dp))
-            lmat(i,i+2,1) = lplus*0.5_dp
-            lmat(i,i+2,2) = lplus*(0._dp,-1._dp)*0.5_dp
+            ! lmat(i,i+2,1) = lplus*0.5_dp
+            ! lmat(i,i+2,2) = lplus*(0._dp,-1._dp)*0.5_dp
+            lmat(i+2,i,1) = lplus*0.5_dp
+            lmat(i+2,i,2) = lplus*(0._dp,-1._dp)*0.5_dp
         end if 
         if (i >2) then
             l=self%azimuth_quants(i)
             m=self%mag_quants(i)
             lminus = sqrt(l*(l+1._dp)-m*(m-1._dp))
-            lmat(i,i-2,1) = lminus*0.5_dp
-            lmat(i,i-2,2) = lminus*(0._dp,1._dp)*0.5_dp
+            ! lmat(i,i-2,1) = lminus*0.5_dp
+            ! lmat(i,i-2,2) = lminus*(0._dp,1._dp)*0.5_dp
+            lmat(i-2,i,1) = lminus*0.5_dp
+            lmat(i-2,i,2) = lminus*(0._dp,1._dp)*0.5_dp
         end if
     end do
 
     ! >>>>>>>>> For debugging >>>>>>
-    ! write(*,*) 'lmat_x'
-    ! write(*,*) lmat(25:29:2,25:29:2,1)
-    ! write(*,*) 'lmat_y'
-    ! write(*,*) lmat(25:29:2,25:29:2,2)
-    ! write(*,*) 'lmat_z'
-    ! write(*,*) lmat(25:29:2,25:29:2,3)
+    ! call Check_OAM_Argebra(lmat,n_wann)
     ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
 
-    rotate = .true.
-    if (rotate) then
+    ! Convert the spherical harmonic basis to the cubic harmonics basis
+    call convert_spherical_to_cubic(lmat,self%azimuth_quants)
+
+    ! Although spin matrices should be rotated 
+    ! as spins are defined in rotational frame in FPLO,
+    ! the orbital matrices should not be rotated
+    ! because they are defined in the lab. frame {x,y,z}.
+    ! rotate = .true.
+    ! if (rotate) then
         !rotate the orbital matrices
         !in FPLO the quantization axis is always rotated to 001
         !The way this is done is according to the source code of FPLO:
         !First: rotate along z axis by eul_angle(1)
         !Second: rotate along new y axis by eul_angle(2)
         !The euler angles are defined below
-        eul_angle(2)=acos(min(max(-1.0_dp,self%q_axis(3)),1.0_dp))
-        eul_angle(1)=atan2(self%q_axis(2),self%q_axis(1))
-        if (atom_index == 0) then
-            call rotate_orbital_matrix(lmat,-eul_angle(2),-eul_angle(1),self%azimuth_quants)
-        else
-            call rotate_orbital_matrix(lmat,-eul_angle(2),-eul_angle(1),self%azimuth_quants,projs,atom)
-        endif
-    endif
-
-    ! >>>>>>>>> For debugging >>>>>>
-    ! write(*,*) '************ Rotation ****************'
-    ! write(*,*) 'lmat_x'
-    ! write(*,*) lmat(3:8,3:8,1)
-    ! write(*,*) 'lmat_y'
-    ! write(*,*) lmat(3:8,3:8,2)
-    ! write(*,*) 'lmat_z'
-    ! write(*,*) lmat(3:8,3:8,3)
+        ! eul_angle(2)=acos(min(max(-1.0_dp,self%q_axis(3)),1.0_dp))
+        ! eul_angle(1)=atan2(self%q_axis(2),self%q_axis(1))
+        ! if (atom_index == 0) then
+        !     call rotate_orbital_matrix(lmat,-eul_angle(2),-eul_angle(1),self%azimuth_quants)
+        ! else
+        !     call rotate_orbital_matrix(lmat,-eul_angle(2),-eul_angle(1),self%azimuth_quants,projs,atom)
+        ! endif
+        ! call rotate_matrix_vector(lmat,eul_angle(2),eul_angle(1))
+    ! endif
+    ! call Check_OAM_Argebra(lmat,n_wann)
     ! stop 'debug'
-    ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
-
-    ! Convert the spherical harmonic basis to the cubic harmonics basis
-    call convert_sperical_to_cubic(lmat,self%azimuth_quants)
-
-    ! >>>>>>>>> For debugging >>>>>>
-    ! write(*,*) '************ Conversion ****************'
-    ! write(*,*) 'lmat_x'
-    ! write(*,*) lmat(25:29:2,25:29:2,1)
-    ! write(*,*) 'lmat_y'
-    ! write(*,*) lmat(25:29:2,25:29:2,2)
-    ! write(*,*) 'lmat_z'
-    ! write(*,*) lmat(25:29:2,25:29:2,3)
-    ! stop 'debug'
-    ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
 end subroutine
 
 
@@ -816,6 +800,7 @@ subroutine create_fulllmat_fplo(self,k,vk_ele,w,evecs,lmat,atom)
     ! Inter-atomic OAM don't need to follow the angular momentum argebra
     ! since they are defined an out-of-isotropic system 
     ! call Check_OAM_Argebra(lmat,n_wann)
+    ! stop 'debug'
 
     ! ****** Rotate L-matrix *****
     ! Note: Maybe, this L-matrix don't have to rotate manually 

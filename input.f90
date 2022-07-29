@@ -706,6 +706,7 @@ subroutine read_projs(projs)
     json = parse_input()
 
     call json%info('model.def_projections',found,var_type,projs%n_atoms)
+    write(*,*)projs%n_atoms
     if (.not. found) stop 'def_projections not found'
 
     call json%get('model.def_projections',projs_p)

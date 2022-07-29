@@ -206,8 +206,8 @@ subroutine rotate_orbital_matrix(lmat,l_theta,l_phi,lnums,projs,atom)
             do m2=-l, l, 1
                 lm2 = l+m2+1
 
-                small_d = WignerD(l, m1, m2, l_theta)
-                val = exp(-img*l_phi*m1) * small_d
+                small_d = WignerD(l, m2, m1, l_theta)
+                val = exp(img*l_phi*m1) * small_d
                 rot_lsub(lm1, lm2)=val
             end do
         end do
@@ -221,7 +221,7 @@ subroutine rotate_orbital_matrix(lmat,l_theta,l_phi,lnums,projs,atom)
     ! stop 'DEBUG'
 end subroutine
 
-subroutine convert_sperical_to_cubic(lmat,lnums,inverse)
+subroutine convert_spherical_to_cubic(lmat,lnums,inverse)
     !--------------------------------------------------------------------------
     ! Converts the orbital matrices from spherical to cubic basis.
     !--------------------------------------------------------------------------
@@ -296,6 +296,38 @@ subroutine convert_sperical_to_cubic(lmat,lnums,inverse)
     end do
 end subroutine
 
+subroutine rotate_matrix_vector(mat,theta,phi)
+    !--------------------------------------------------------------------------
+    ! Rotates a vector of matrices like (Lx,Ly,Lz) with Euler angles theta and phi (gamma=0).
+    ! 
+    !
+    !Args:
+    !   mat: the spin matrices. This is overwritten on output
+    !   theta: the polar rotation angle
+    !   phi: the azimuthal rotation angle
+    !   !Returns:
+    !   mat: the rotated spin matrix
+    !--------------------------------------------------------------------------
+    complex(dp), intent(inout) :: mat(:,:,:)
+    real(dp), intent(in) :: theta,phi
+
+    integer :: n_wann,i
+    complex(dp), allocatable  :: rot_mat(:,:,:)
+    real(dp) :: sint,cost,sinp,cosp
+    
+    sint = sin(theta)
+    cost = cos(theta)
+    sinp = sin(phi)
+    cosp = cos(phi)
+
+    n_wann = size(mat,1)
+    allocate(rot_mat(n_wann,n_wann,3))
+    rot_mat(:,:,1)=cost*cosp*mat(:,:,1)-sinp*mat(:,:,2)+sint*cosp*mat(:,:,3)
+    rot_mat(:,:,2)=cost*sinp*mat(:,:,1)+cosp*mat(:,:,2)+sint*sinp*mat(:,:,3)
+    rot_mat(:,:,3)=-sint*mat(:,:,1)+cost*mat(:,:,3)
+    mat(:,:,:)=rot_mat(:,:,:)
+end subroutine
+
 function Fermi_Dirac_d1(E,Ef,T,tres) result(f)
     !--------------------------------------------------------------------------
     !First derivative of the Fermi-Dirac distribution function
@@ -351,37 +383,82 @@ function Fermi_Dirac_d2(E,Ef,T,tres) result(f)
 
 end function
 
-subroutine Check_OAM_Argebra(ammat,dim)
+subroutine check_angl_mom_algebra(ammat,dim)
     complex(dp), intent(in) :: ammat(:,:,:)
     integer, intent(in) :: dim
-    integer :: i,j
+    integer :: i,j,s
     complex(dp), allocatable :: tmp1(:,:),tmp2(:,:),tmp3(:,:)
     complex(dp) :: sum
     allocate(tmp1(dim,dim))
     allocate(tmp2(dim,dim))
     allocate(tmp3(dim,dim))
-    write(*,*)"Trace:"
-    do i=1,3
-        sum = 0._dp
-        do j=1,dim
-            sum = sum + ammat(j,j,i)
-        end do
-        write(*,*) sum
-    end do
+
+    ! write(*,*) "Diagonal matrix"
+    ! do i=1,3
+    !     write(*,*) '>>>>> matrix = ',i
+    !     do j=1,dim
+    !         write(*,*) ammat(j,j,i)
+    !     end do
+    ! end do
+    ! write(*,*)"Trace:"
+    ! do i=1,3
+    !     sum = 0._dp
+    !     do j=1,dim
+    !         sum = sum + ammat(j,j,i)
+    !     end do
+    !     write(*,*) sum
+    ! end do
     ! write(*,*) "Hermiticity"
     ! do i=1,3
     !     do j=1,dim
     !         write(*,*) ammat(5,j,i)-dconjg(ammat(j,5,i))
     !     end do
     ! end do
-    write(*,*) "Argebra:"
-    do i=1,3
-        ! lxly
-        call gemm(ammat(:,:,i),ammat(:,:,mod(i,3)+1),tmp1)
-        call gemm(ammat(:,:,mod(i,3)+1),ammat(:,:,i),tmp2)
-        tmp3=ii*(tmp1-tmp2)-ammat(:,:,mod(i+1,3)+1)
-        write(*,*) maxval(abs(ammat(:,:,mod(i+1,3)+1)))
-    end do
+    write(*,*) "(LxLy-LyLx)-iLz"
+    call gemm(ammat(:,:,2),ammat(:,:,3),tmp1)
+    call gemm(ammat(:,:,3),ammat(:,:,2),tmp2)
+    tmp3=-ii*(tmp1-tmp2)-ammat(:,:,1)
+    write(*,*) maxval(abs(tmp3(:,:)))
+    ! write(*,*) maxval(abs(ammat(:,:,3)))
+
+    write(*,*) "(LyLz-LzLy)-iLx"
+    call gemm(ammat(:,:,2),ammat(:,:,3),tmp1)
+    call gemm(ammat(:,:,3),ammat(:,:,2),tmp2)
+    tmp3=-ii*(tmp1-tmp2)-ammat(:,:,1)
+    write(*,*) maxval(abs(tmp3(:,:))) 
+    write(*,*) maxval(abs(ammat(:,:,1)))
+
+    write(*,*) "(LzLx-LxLz)-iLy"
+    call gemm(ammat(:,:,3),ammat(:,:,1),tmp1)
+    call gemm(ammat(:,:,1),ammat(:,:,3),tmp2)
+    tmp3=-ii*(tmp1-tmp2)-ammat(:,:,2)
+    write(*,*) maxval(abs(tmp3(:,:)))
+    write(*,*) maxval(abs(ammat(:,:,2)))
+
+    ! write(*,*) "Diagonal matrix Lx"
+    ! do i=1,dim,2
+    !     write(*,*) '(',i,',',i,') = ', ammat(i,i,1)
+    ! end do
+    ! write(*,*) "Diagonal matrix Ly"
+    ! do i=1,dim,2
+    !     write(*,*) '(',i,',',i,') = ', ammat(i,i,2)
+    ! end do
+    ! write(*,*) "Diagonal matrix Lz"
+    ! do i=1,dim,2
+    !     write(*,*) '(',i,',',i,') = ', ammat(i,i,3)
+    ! end do    
+    ! ! write(*,*)"Print large elems"
+    ! do i=1,3
+    !     write(*,*) '>>>>> matrix = ',mod(i+1,3)+1, 'dim=', dim
+    !     call gemm(ammat(:,:,i),ammat(:,:,mod(i,3)+1),tmp1)
+    !     call gemm(ammat(:,:,mod(i,3)+1),ammat(:,:,i),tmp2)
+    !     tmp3=ii*(tmp1-tmp2)+ammat(:,:,mod(i+1,3)+1)
+    !     do j=1,dim
+    !         do s=1,dim
+    !             if (abs(tmp3(j,s)) > 1) write(*,*) '(',j,',',s,') = ',tmp3(j,s)
+    !         end do
+    !     end do
+    ! end do
 end subroutine
 
 end module

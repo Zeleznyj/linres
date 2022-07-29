@@ -5,7 +5,7 @@ use mpi
 use constants
 use input
 use generic_model
-use funcs, only: Fermi_Dirac_d1,Fermi_Dirac_d2,Check_OAM_Argebra
+use funcs, only: Fermi_Dirac_d1,Fermi_Dirac_d2,check_angl_mom_algebra
 implicit none
 private
 public :: eigen, mat_ele,response_k
@@ -365,16 +365,16 @@ subroutine response_k(k,model,inp,X,times)
                 ! Get matrix elements
                 call mat_ele(lvmat,Hk,op1_ele(:,:,3*(j-1)+i))
 
-                write(*,*) 'j, i', j, i
-                write(*,*) 'l^i'
-                write(*,*) lmat(:,5,i)
-                write(*,*) 'v_j'
-                write(*,*) vk(5,:,j)
-                write(*,*) 'lv_j^i'
-                write(*,*) lvmat(5,5)
+                ! write(*,*) 'j, i', j, i
+                ! write(*,*) 'l^i'
+                ! write(*,*) lmat(:,5,i)
+                ! write(*,*) 'v_j'
+                ! write(*,*) vk(5,:,j)
+                ! write(*,*) 'lv_j^i'
+                ! write(*,*) lvmat(5,5)
             end do
         end do
-        stop "debug"
+        ! stop "debug"
 
     else if ( inp%linres == 'fullohe' ) then
         !for OHE the first operator is l*v
@@ -387,8 +387,9 @@ subroutine response_k(k,model,inp,X,times)
         !timing3>>>>>>>>>>>>>>>>>>>>
 
         call model%create_fulllmat(k,vk_ele,w,Hk,lmat)
-        ! call model%create_lmat(k,smat)
-        ! call Check_OAM_Argebra(smat,n_wann)
+        ! call model%create_lmat(k,lmat)
+        ! call Check_OAM_Argebra(lmat,n_wann)
+        ! stop 'debug'
 
         !timing3<<<<<<<<<<<<<<<<<<<<
         if (present(times)) then
