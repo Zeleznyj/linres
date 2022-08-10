@@ -139,32 +139,32 @@ if print_projs:
         if minr[1] > dists[minr[0]][1]:
             dists[minr[0]][1] = minr[1]
 
-    print 'Atomic positions:'
+    print('Atomic positions:')
     at = 0
     for atom in atoms:
         at += 1
-        print at, " ".join("%9.5f" % f for f in atom)
-    print ''
+        print(at, " ".join("%9.5f" % f for f in atom))
+    print('')
 
-    print 'Nearest neighbour distance for each atom:'
+    print('Nearest neighbour distance for each atom:')
     at = 0
     for i in range(natoms):
         at += 1
-        print at, "%9.5f" % find_nn(i,atoms)[1]
-    print ''
+        print(at, "%9.5f" % find_nn(i,atoms)[1])
+    print('')
 
-    print 'Average distance of orbitals from the atom center and the maximum distance:'
+    print('Average distance of orbitals from the atom center and the maximum distance:')
     at = 0
     for dist in dists:
         at = at+1
-        print at, " ".join("%10.6f" % f for f in dist)
-    print ''
+        print(at, " ".join("%10.6f" % f for f in dist))
+    print('')
 
-    print 'Number of orbitals for each atom and orbital numbers:'
+    print('Number of orbitals for each atom and orbital numbers:')
     at = 0
     for proj in projs:
         at = at+1
-        print at, proj[0], proj[1:]
+        print(at, proj[0], proj[1:])
 
     maxnorb = int(max(counts))
     #creates the output file
