@@ -264,7 +264,7 @@ subroutine read_wann_ham(self)
     integer :: i,u,n_wann,nl,r_i,stat
     integer :: orb1,orb2
     real(dp) :: val(2)
-    integer :: r(3),r_curr(3)
+    integer :: r(3),r_curr(3), r_deg_tmp(15)
     character(len=:), allocatable :: Hr_file
 
     Hr_file = trim(self%wann_prefix) // '_hr.dat'
@@ -288,7 +288,8 @@ subroutine read_wann_ham(self)
     !read the degeneracies of the Wigner-Seitz grid points
     nl = self%n_r/15
     do i=1,nl
-        read(u,*) self%r_deg(1+(i-1)*15:i*15)
+        read(u,*) r_deg_tmp(:)
+        self%r_deg(1+(i-1)*15:i*15) = r_deg_tmp(:)
     end do
     read(u,*) self%r_deg(nl*15+1:self%n_r)
 
