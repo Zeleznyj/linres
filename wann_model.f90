@@ -15,6 +15,7 @@ use input, only: read_structure, parse_input, json_get_matrix, projs_type
 use blas95
 use mpi
 use json_module
+use funcs, only: check_angl_mom_algebra
 
 implicit none
 
@@ -39,6 +40,11 @@ type, extends (gen_model) :: wann_model
     logical, allocatable :: smat_is_calculated(:)
     complex(dp), allocatable :: smat_calc(:,:,:,:)
     real(dp) :: latt_vecs(3,3)
+    ! qnums -> 1: #atm, 2: #radial, 3: l, 4: m, 5: spin 
+    integer, allocatable :: qnums(:,:)
+    real(dp), allocatable :: s_qax_local(:,:)
+    logical :: nnkp_exists
+    integer :: n_orb_nnkp ! for check
 
     contains
         procedure :: init
@@ -47,15 +53,112 @@ type, extends (gen_model) :: wann_model
         procedure :: create_vk
         procedure :: create_vk_dk
         procedure :: def_projs
+        procedure, private :: read_nnkp
         procedure, private :: read_pos
         procedure, private :: create_vr
         procedure, private :: find_r
         procedure, private :: read_smat_r
         procedure, private :: read_wann_input
         procedure, private :: read_wann_ham
+        ! lattice vectors are read from nnkp or wout file
+        procedure :: get_latt_vecs => get_latt_vecs_wan
+        procedure :: create_lmat => create_lmat_wan
 end type
 
 contains
+
+subroutine read_nnkp(self)
+    !--------------------------------------------------------------------------
+    !Reads the seedname.nnkp file and stores the information in the module variables
+    !--------------------------------------------------------------------------
+    class(wann_model) :: self
+    integer :: u,i,info, n_atm
+    character(256) :: detect
+    logical :: is_spinor
+    ! integer :: begin
+    real(dp) :: pos_old(3)
+
+    open(newunit=u, file=trim(self%wann_prefix)//'.nnkp', &
+        status='old', iostat=info)
+    if (info /= 0) then
+        self%nnkp_exists = .false.
+        return
+    else
+        ! print * , 'nnkp file exists'
+        self%nnkp_exists = .true.
+    end if
+
+    rewind u
+
+    !  Detect the biginning of lattice block
+    do 
+        read(u,'(a)') detect
+        if(trim(detect) == trim('begin real_lattice')) then
+            exit
+        end if
+    end do
+    do i=1, 3
+        read(u,*) self%latt_vecs(:,i)
+    end do
+
+    !  Detect the biginning of projections block
+    ! begin = 1
+    do 
+        read(u,'(a)') detect
+        if(trim(detect) == trim('begin spinor_projections')) then
+            is_spinor = .true.
+            exit
+        end if
+        if(trim(detect) == trim('begin projections')) then
+            is_spinor = .false.
+            exit
+        end if
+        ! begin = begin + 1
+    end do
+
+    ! rewind u
+    ! do i=1, begin
+    !     read(u,*)
+    ! end do
+    read(u,*) self%n_orb_nnkp
+
+    
+    allocate(self%qnums(self%n_orb_nnkp,5))
+    allocate(self%pos(3,self%n_orb_nnkp))
+    allocate(self%s_qax_local(3,self%n_orb_nnkp))
+    self%s_qax_local(:,:) = 0._dp
+    self%s_qax_local(3,:) = 1._dp
+
+    n_atm=1
+    pos_old(:) = 0._dp
+    do i=1,self%n_orb_nnkp
+        ! x, y, z, l, m, r
+        read(u,*) self%pos(:,i), self%qnums(i,3), self%qnums(i,4), self%qnums(i,2)
+        if (i==1) pos_old = self%pos(:,i)
+        if (norm2(self%pos(:,i)-pos_old) > 1e-8) then
+            ! Wannier center (=atom) is changed, then increment n_atm
+            n_atm = n_atm + 1
+            pos_old = self%pos(:,i)
+        end if
+        self%qnums(i,1) = n_atm
+        read(u,*) ! just skip z-axis and x-axis
+        if (is_spinor) then
+            ! spin, sx, sy,sz
+            read(u,*) self%qnums(i,5) ,self%s_qax_local(:,i)
+        else
+            self%qnums(i,5) = 0
+        end if
+    end do
+    close(u)
+    ! print *, 'lattice', self%latt_vecs
+    ! print *, 'n_orb_nnkp', self%n_orb_nnkp
+    ! print *, self%pos(1,:)
+    ! print *, 'atm#', self%qnums(:,1)
+    ! print *, 'spin quants', self%qnums(:,5)
+    ! print *, 'mom quants', self%qnums(:,4)
+    ! stop "debugging" ! Checked 2023/11/26
+
+end subroutine
 
 subroutine read_pos(self)
     !--------------------------------------------------------------------------
@@ -81,7 +184,6 @@ subroutine read_pos(self)
     do i=1,self%n_orb
         read(u,*) self%pos(:,i)
     end do
-
 end subroutine
 
 subroutine read_wann_input(self)
@@ -100,6 +202,8 @@ subroutine read_wann_input(self)
     call json%get('model.wann.prefix',self%wann_prefix,found)
     if (.not. found) stop 'model.wann.prefix missing'
 
+    call self%read_nnkp()
+
     call json%get('model.wann.f_type',self%f_type,found)
     if (.not. found) then
         stop 'model.wannier.f_type not present in the input file'
@@ -115,8 +219,8 @@ subroutine read_wann_input(self)
         stop 'model.wannier.s_type not present in the input file'
     endif
 
-    if ( self%f_type > 0) then
-
+    if ( self%f_type > 0 .and. (.not. self%nnkp_exists)) then
+        ! if nnkp exists, then we can read the wannier centers from nnkp file
         variable_path = 'model.wann.centers'
         call json_get_matrix(json,variable_path,self%pos,found,trans=.true.)
         if (.not. found) stop 'model.wann.centers are missing or incorrect format'
@@ -132,7 +236,6 @@ subroutine read_wann_input(self)
         endif
     
     endif
-
 
     call json%get('model.wann.s_rot_angle',rot_angle_t,found)
     call json%get('model.wann.s_rot_axis',rot_axis_t,found2)
@@ -172,6 +275,9 @@ subroutine read_wann_ham(self)
     read(u,*) self%n_r
 
     n_wann = self%n_orb
+    if (self%nnkp_exists .and. self%n_orb /= self%n_orb_nnkp) then
+        stop 'n_orb in nnkp file and in wannier90_hr.dat are different'
+    end if
 
     allocate(self%r_deg(self%n_r))
     allocate(self%rpts(3,self%n_r))
@@ -1051,6 +1157,182 @@ subroutine def_projs(self,projs)
     self%smat_calc(:,:,:,:) = 0_dp
 
 end subroutine 
+subroutine get_local_lmat_wan90(l, lmat)
+    !--------------------------------------------------------------------------
+    ! Returns the local orbital angular momentum matrices in Wannier90 order.
+    !--------------------------------------------------------------------------
+    integer, intent(in) :: l
+    complex(dp), intent(out), allocatable :: lmat(:,:,:)
+    integer :: im, m, i,j
+    complex(dp) :: img=(0._dp,1._dp)
+    complex(dp), allocatable :: cmat(:,:), lcmat(:,:)
+    real(dp) :: rt1_2=sqrt(0.5_dp), sgn, tmp
+
+    if (.not. allocated(lmat)) allocate(lmat(2*l+1,2*l+1,3))
+    allocate(cmat(2*l+1,2*l+1))
+    allocate(lcmat(2*l+1,2*l+1))  
+    lmat(:,:,:)=0._dp
+    cmat=0._dp
+    lcmat=0._dp
+
+    do im=1,2*l+1
+        m=im-1-l
+        lmat(im,im,3)=m
+        if (im > 1) then
+            tmp=sqrt(l*(l+1._dp)-m*(m-1._dp))/2._dp
+            lmat(im-1,im,1)=tmp ! J-/2
+            lmat(im-1,im,2)=img*tmp ! -J-/2i=iJm/2
+            ! print *, "im", im, "l",l, "m", m, "J-", tmp
+        end if
+        if (im < 2*l+1) then
+            tmp=sqrt(l*(l+1._dp)-m*(m+1._dp))/2._dp
+            lmat(im+1,im,1)=tmp ! J+/2
+            lmat(im+1,im,2)=-img*tmp ! J+/2i=iJm/2
+            ! print *, "im", im, "l",l, "m", m, "J+", tmp
+        end if
+    end do
+
+    ! do im=1,3
+    !     print *, "lmat", im
+    !     do i=1,2*l+1
+    !         do j=1,2*l+1
+    !             print *, j, i, lmat(j,i,im)
+    !         end do
+    !     end do
+    ! end do
+
+    ! define conversion matrix from complex spherical harmonic basis
+    ! to real spherical harmonic basis in Wannier90 order
+    do im=1,l+1
+        m=im-1
+        if (im==1) then
+            cmat(1,l+1)=1.0_dp
+        else
+            if (mod(im-1,2)==0) then
+                sgn=1._dp
+            else
+                sgn=-1._dp
+            end if
+            cmat(2*(im-1),l+1-(im-1))=rt1_2
+            cmat(2*(im-1),l+1+(im-1))=sgn*rt1_2
+            cmat(2*im-1, l+1-(im-1))=rt1_2*img
+            cmat(2*im-1, l+1+(im-1))=-sgn*rt1_2*img
+        end if
+    end do
+
+    do im=1,3
+        call gemm(cmat,lmat(:,:,im),lcmat)
+        call gemm(lcmat,cmat,lmat(:,:,im),transb='C')
+    end do
+
+    ! do im=1,3
+    !     print *, "lmat_cubic", im
+    !     do i=1,2*l+1
+    !         do j=1,2*l+1
+    !             print *, j, i, lmat(j,i,im)
+    !         end do
+    !     end do
+    ! end do
+    
+    deallocate(cmat)
+    deallocate(lcmat)
+
+end subroutine
+subroutine create_lmat_wan(self,k,lmat,atom)
+    !--------------------------------------------------------------------------
+    !Defines the matrix of the orbital-operator
+    !
+    !Notes: 
+    !   self%s_type is 
+    !       0: Assuming that the first half of the Wannier functions are spin up and the second half spin down (for VASP)
+    !       1: Assmuing that the Wannier functions are alternating spin-up and spin-down
+    !   dimensionless.
+    !   Wannier90 uses real spherical harmonics (a.k.a. cubic-harmonics) basis for orbitals.
+    !       in order of: (Y_l0, Y_l1+Y_l-1, Y_l1-Y_l-1, ...)
+    !
+    !Args:
+    !   n_wann: length of the Hamiltonian
+    !   atom(optional): number of atom on which the orbital-operator is projected
+    !       if atom is not present, no projection is done
+    !   projs(optional): must be present if atom is present. defines how the 
+    !       wannier orbitals are localized, which defines how the projections are
+    !       done. This is outputed by read_projs (Unimplemented)
+    !
+    !Returns:
+    !   lmat: all three components of the OAM matrix
+    !--------------------------------------------------------------------------
+    class(wann_model) :: self
+    real(dp), intent(in) :: k(3)
+    complex(dp), allocatable, intent(out) :: lmat(:,:,:)
+    integer, optional, intent(in) :: atom
+
+    integer :: n_wann, i,j
+    integer :: il, lmax, l, range, tmp, idling
+    complex(dp), allocatable :: lmat_local(:,:,:)
+
+    n_wann = self%n_orb
+    lmax = maxval(self%qnums(:,3))
+
+    allocate(lmat(n_wann,n_wann,3))
+    lmat(:,:,:) = 0._dp
+
+    ! print *, "-qnums-"
+    ! print *,self%qnums(:,3)
+    ! print *, "--------"
+        
+    if (self%s_type == 0) then
+        idling = 0
+        do il=1,n_wann/2
+            if (idling > 0) then
+                ! Skip till reaching the next orbital block
+                idling = idling - 1
+                cycle
+            end if
+            l = self%qnums(il,3)
+            range=2*l
+            call get_local_lmat_wan90(l,lmat_local)
+            lmat(il:il+range,il:il+range,:) = lmat_local(:,:,:)
+            tmp=il+n_wann/2
+            lmat(tmp:tmp+range,tmp:tmp+range,:) = lmat_local(:,:,:)
+            deallocate(lmat_local)
+            idling =  2*l ! skip the next 2*l iterations
+        end do
+    else if (self%s_type==1) then
+        idling = 0
+        do il=1,n_wann,2
+            if (idling > 0) then
+                ! Skip till reaching the next orbital block
+                idling = idling - 1
+                cycle
+            end if
+            ! print *,il
+            l = self%qnums(il,3)
+            range=2*2*l
+            call get_local_lmat_wan90(l,lmat_local)
+            lmat(il:il+range:2,il:il+range:2,:) = lmat_local(:,:,:)
+            lmat(il+1:il+1+range:2,il+1:il+1+range:2,:) = lmat_local(:,:,:)
+            idling = 2*l ! skip the next 2*l iterations
+
+            ! call check_angl_mom_algebra(lmat_local,2*l+1)
+        end do
+    else
+        stop 'lmat for s_type=-1 not implemented'
+    end if
+
+    ! call check_angl_mom_algebra(lmat,n_wann)
+
+end subroutine
+
+subroutine get_latt_vecs_wan(self,latt_vecs)
+    class(wann_model) :: self
+    real(dp) :: latt_vecs(3,3)
+
+    if (.not. self%nnkp_exists) then 
+        call read_structure(latt_vecs)
+    else
+        latt_vecs = self%latt_vecs
+    end if
+end subroutine
 
 end module
 

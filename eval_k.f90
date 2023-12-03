@@ -349,6 +349,16 @@ subroutine response_k(k,model,inp,X,times)
 
         call model%create_lmat(k,lmat)
 
+        ! print *, 'print Lz'
+        ! do i=1,n_wann
+        !     do j=1,n_wann
+        !         if (abs(lmat(j,i,3)) < 1e-10) cycle
+        !         print *, j, i, lmat(j,i,3)
+        !     end do
+        ! end do
+
+        ! stop 'debug'
+
         !timing3<<<<<<<<<<<<<<<<<<<<
         if (present(times)) then
             t = mpi_wtime() 

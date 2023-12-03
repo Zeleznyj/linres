@@ -223,7 +223,7 @@ end subroutine
 
 subroutine convert_spherical_to_cubic(lmat,lnums,inverse)
     !--------------------------------------------------------------------------
-    ! Converts the orbital matrices from spherical to cubic basis.
+    ! Converts the orbital matrices from spherical to cubic basis in FPLO order.
     !--------------------------------------------------------------------------
     complex(dp), intent(inout) :: lmat(:,:,:)
     integer, intent(in) :: lnums(:)
@@ -328,6 +328,33 @@ subroutine rotate_matrix_vector(mat,theta,phi)
     mat(:,:,:)=rot_mat(:,:,:)
 end subroutine
 
+! subroutine get_local_lmat(l, lmat)
+!     !--------------------------------------------------------------------------
+!     ! Returns the local orbital angular momentum matrices.
+!     !--------------------------------------------------------------------------
+!     integer, intent(in) :: l
+!     complex(dp), intent(out), allocatable :: lmat(:,:,:)
+!     integer :: im, m, tmp
+!     complex(dp) :: img=(0._dp,1._dp)
+
+!     if (.not. allocated(lmat)) allocate(lmat(2*l+1,2*l+1,3))    
+!     lmat(:,:,:)=0._dp
+!     do im=1,2*l+1
+!         m=im-1-l
+!         lmat(im,im,3)=m
+!         if (im > 1) then
+!             tmp=0.5_dp*sqrt(real(l*(l+1)-m*(m-1)))
+!             lmat(im,im-1,1)=tmp ! J-/2
+!             lmat(im,im-1,2)=img*tmp ! -J-/2i=iJm/2
+!         end if
+!         if (im < 2*l+1) then
+!             tmp=0.5_dp*sqrt(real(l*(l+1)-m*(m+1)))
+!             lmat(im,im+1,1)=tmp ! J+/2
+!             lmat(im,im+1,2)=-img*tmp ! J+/2i=iJm/2
+!         end if
+!     end do
+! end subroutine
+
 function Fermi_Dirac_d1(E,Ef,T,tres) result(f)
     !--------------------------------------------------------------------------
     !First derivative of the Fermi-Dirac distribution function
@@ -415,9 +442,9 @@ subroutine check_angl_mom_algebra(ammat,dim)
     !     end do
     ! end do
     write(*,*) "(LxLy-LyLx)-iLz"
-    call gemm(ammat(:,:,2),ammat(:,:,3),tmp1)
-    call gemm(ammat(:,:,3),ammat(:,:,2),tmp2)
-    tmp3=-ii*(tmp1-tmp2)-ammat(:,:,1)
+    call gemm(ammat(:,:,1),ammat(:,:,2),tmp1)
+    call gemm(ammat(:,:,2),ammat(:,:,1),tmp2)
+    tmp3=-ii*(tmp1-tmp2)-ammat(:,:,3)
     write(*,*) maxval(abs(tmp3(:,:)))
     ! write(*,*) maxval(abs(ammat(:,:,3)))
 
@@ -426,14 +453,14 @@ subroutine check_angl_mom_algebra(ammat,dim)
     call gemm(ammat(:,:,3),ammat(:,:,2),tmp2)
     tmp3=-ii*(tmp1-tmp2)-ammat(:,:,1)
     write(*,*) maxval(abs(tmp3(:,:))) 
-    write(*,*) maxval(abs(ammat(:,:,1)))
+    ! write(*,*) maxval(abs(ammat(:,:,1)))
 
     write(*,*) "(LzLx-LxLz)-iLy"
     call gemm(ammat(:,:,3),ammat(:,:,1),tmp1)
     call gemm(ammat(:,:,1),ammat(:,:,3),tmp2)
     tmp3=-ii*(tmp1-tmp2)-ammat(:,:,2)
     write(*,*) maxval(abs(tmp3(:,:)))
-    write(*,*) maxval(abs(ammat(:,:,2)))
+    ! write(*,*) maxval(abs(ammat(:,:,2)))
 
     ! write(*,*) "Diagonal matrix Lx"
     ! do i=1,dim,2
