@@ -1,0 +1,18 @@
+{
+  "calculation": {
+    "calc": "she", 
+    "nk": 30, 
+    "gammas": [ 0.1 ],
+    "fermi": [ 17.9922 ],
+    "formulas": [ 2, 12 ]
+  }, 
+  "model": {
+    "model_type": "wann",
+    "wann": {
+      "prefix": "Pt", 
+      "f_type": 2, 
+      "s_type": 1
+    }
+  }
+}
+
