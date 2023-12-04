@@ -196,6 +196,8 @@ subroutine read_wann_input(self)
     real(dp) :: rot_angle_t
     real(dp), allocatable :: rot_axis_t(:)
     character(len=:), allocatable :: centers_unit
+    integer, allocatable :: orbitals(:)
+    integer :: i,j,l, cnt, norb, m
 
     json = parse_input()
 
@@ -253,6 +255,39 @@ subroutine read_wann_input(self)
     if (.not. found) then
         self%s_rot_angle = 0._dp
         self%s_rot_axis = 0._dp
+    endif
+
+    if (.not. self%nnkp_exists) then
+        call json%get('model.wann.orbitals',orbitals,found)
+        if (found) then
+            cnt=0
+            do i=1,size(orbitals)
+                l=orbitals(i)
+                cnt = cnt + (2*l+1)
+            end do
+            norb=cnt
+            allocate(self%qnums(2*norb,5))
+            cnt=0
+            do i=1,size(orbitals)
+                l=orbitals(i)
+                m=0
+                do j=1,2*l+1
+                    cnt = cnt + 1
+                    m = m + 1
+                    if (self%s_type==0) then
+                        self%qnums(cnt,3) = l
+                        self%qnums(norb+cnt,3) = l
+                        self%qnums(cnt,4) = m
+                        self%qnums(norb+cnt,4) = m
+                    else
+                        self%qnums(2*cnt-1,3) = l
+                        self%qnums(2*cnt,3) = l
+                        self%qnums(2*cnt-1,4) = m
+                        self%qnums(2*cnt,4) = m
+                    end if
+                end do
+            end do
+        end if
     endif
 
 end subroutine
