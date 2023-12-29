@@ -5,7 +5,7 @@ use mpi
 use constants
 use input
 use generic_model
-use funcs, only: Fermi_Dirac_d1,Fermi_Dirac_d2,check_angl_mom_algebra
+use funcs, only: Fermi_Dirac_d1,Fermi_Dirac_d2, rotate_matrix_vector_axis,check_angl_mom_algebra
 implicit none
 private
 public :: eigen, mat_ele,response_k
@@ -179,6 +179,7 @@ subroutine response_k(k,model,inp,X,times)
 
     !constructs the velocity operator
     call model%create_vk(k,vk)
+    if (inp%rotate) call rotate_matrix_vector_axis(vk,inp%xaxis,inp%yaxis,inp%zaxis)
 
     !timing1<<<<<<<<<<<<<<<<<<<<
     if (present(times)) then
@@ -238,6 +239,7 @@ subroutine response_k(k,model,inp,X,times)
             !timing3>>>>>>>>>>>>>>>>>>>>
 
             call model%create_smat(k,smat,inp%params%projs(n))
+            if (inp%rotate) call rotate_matrix_vector_axis(smat,inp%xaxis,inp%yaxis,inp%zaxis)
 
             !timing3<<<<<<<<<<<<<<<<<<<<
             if (present(times)) then
@@ -276,6 +278,7 @@ subroutine response_k(k,model,inp,X,times)
         !timing3>>>>>>>>>>>>>>>>>>>>
 
         call model%create_lmat(k,lmat)
+        if (inp%rotate) call rotate_matrix_vector_axis(lmat,inp%xaxis,inp%yaxis,inp%zaxis)
 
         !timing3<<<<<<<<<<<<<<<<<<<<
         if (present(times)) then
@@ -286,26 +289,26 @@ subroutine response_k(k,model,inp,X,times)
         do i =1,3
             call mat_ele(lmat(:,:,i),Hk,op1_ele(:,:,i))
         end do
-    else if ( inp%linres == 'fulloree' ) then
-        !for SHE the first operator is l
-            !timing3<<<<<<<<<<<<<<<<<<<<
-        if (present(times)) then
-            t = mpi_wtime() 
-            times(3,1) = times(3,1) + t
-        endif
-        !timing3>>>>>>>>>>>>>>>>>>>>
+    ! else if ( inp%linres == 'fulloree' ) then
+    !     !for SHE the first operator is l
+    !         !timing3<<<<<<<<<<<<<<<<<<<<
+    !     if (present(times)) then
+    !         t = mpi_wtime() 
+    !         times(3,1) = times(3,1) + t
+    !     endif
+    !     !timing3>>>>>>>>>>>>>>>>>>>>
 
-        call model%create_fulllmat(k,vk_ele,w,Hk,op1_ele)
+    !     call model%create_fulllmat(k,vk_ele,w,Hk,op1_ele)
 
-        !timing3<<<<<<<<<<<<<<<<<<<<
-        if (present(times)) then
-            t = mpi_wtime() 
-            times(3,2) = times(3,2) + t
-        endif
-        !timing3>>>>>>>>>>>>>>>>>>>>
-        ! do i =1,3
-        !     call mat_ele(lmat(:,:,i),Hk,op1_ele(:,:,i))
-        ! end do
+    !     !timing3<<<<<<<<<<<<<<<<<<<<
+    !     if (present(times)) then
+    !         t = mpi_wtime() 
+    !         times(3,2) = times(3,2) + t
+    !     endif
+    !     !timing3>>>>>>>>>>>>>>>>>>>>
+    !     ! do i =1,3
+    !     !     call mat_ele(lmat(:,:,i),Hk,op1_ele(:,:,i))
+    !     ! end do
     else if (inp%linres == 'cond') then
         !for conductivit the first operator is just the velocity operator
         op1_ele = vk_ele
@@ -320,6 +323,7 @@ subroutine response_k(k,model,inp,X,times)
         !timing3>>>>>>>>>>>>>>>>>>>>
 
         call model%create_smat(k,smat)
+        if (inp%rotate) call rotate_matrix_vector_axis(smat,inp%xaxis,inp%yaxis,inp%zaxis)
 
         !timing3<<<<<<<<<<<<<<<<<<<<
         if (present(times)) then
@@ -347,6 +351,7 @@ subroutine response_k(k,model,inp,X,times)
         !timing3>>>>>>>>>>>>>>>>>>>>
 
         call model%create_lmat(k,lmat)
+        if (inp%rotate) call rotate_matrix_vector_axis(lmat,inp%xaxis,inp%yaxis,inp%zaxis)
 
         !timing3<<<<<<<<<<<<<<<<<<<<
         if (present(times)) then
@@ -375,63 +380,70 @@ subroutine response_k(k,model,inp,X,times)
         end do
         ! stop "debug"
 
-    else if ( inp%linres == 'fullohe' ) then
-        !for OHE the first operator is l*v
+    ! else if ( inp%linres == 'fullohe' ) then
+    !     !for OHE the first operator is l*v
 
-        !timing3<<<<<<<<<<<<<<<<<<<<
-        if (present(times)) then
-            t = mpi_wtime() 
-            times(3,1) = times(3,1) + t
-        endif
-        !timing3>>>>>>>>>>>>>>>>>>>>
+    !     !timing3<<<<<<<<<<<<<<<<<<<<
+    !     if (present(times)) then
+    !         t = mpi_wtime() 
+    !         times(3,1) = times(3,1) + t
+    !     endif
+    !     !timing3>>>>>>>>>>>>>>>>>>>>
 
-        call model%create_fulllmat(k,vk_ele,w,Hk,lmat)
-        ! call model%create_lmat(k,lmat)
-        ! call Check_OAM_Argebra(lmat,n_wann)
-        ! stop 'debug'
+    !     call model%create_fulllmat(k,vk_ele,w,Hk,lmat)
+    !     ! call model%create_lmat(k,lmat)
+    !     ! call Check_OAM_Argebra(lmat,n_wann)
+    !     ! stop 'debug'
 
-        !timing3<<<<<<<<<<<<<<<<<<<<
-        if (present(times)) then
-            t = mpi_wtime() 
-            times(3,2) = times(3,2) + t
-        endif
-        !timing3>>>>>>>>>>>>>>>>>>>>
+    !     !timing3<<<<<<<<<<<<<<<<<<<<
+    !     if (present(times)) then
+    !         t = mpi_wtime() 
+    !         times(3,2) = times(3,2) + t
+    !     endif
+    !     !timing3>>>>>>>>>>>>>>>>>>>>
 
-        do i=1,3
-            do j=1,3
-                !calculates 1/2 of anticommutator of l and v
-                ! Eigen-basis version
-                call gemm(vk_ele(:,:,j),lmat(:,:,i),op1_ele(:,:,3*(j-1)+i),alpha=dcmplx(0.5_dp),beta=dcmplx(0))
-                call gemm(lmat(:,:,i),vk_ele(:,:,j),op1_ele(:,:,3*(j-1)+i),alpha=dcmplx(0.5_dp),beta=dcmplx(1))
-                ! Orbital basis version
-                ! call gemm(vk(:,:,j),lmat(:,:,i),lvmat,alpha=dcmplx(0.5_dp),beta=dcmplx(0))
-                ! call gemm(lmat(:,:,i),vk(:,:,j),lvmat,alpha=dcmplx(0.5_dp),beta=dcmplx(1))
-                ! call mat_ele(lvmat,Hk,op1_ele(:,:,3*(j-1)+i))
+    !     do i=1,3
+    !         do j=1,3
+    !             !calculates 1/2 of anticommutator of l and v
+    !             ! Eigen-basis version
+    !             call gemm(vk_ele(:,:,j),lmat(:,:,i),op1_ele(:,:,3*(j-1)+i),alpha=dcmplx(0.5_dp),beta=dcmplx(0))
+    !             call gemm(lmat(:,:,i),vk_ele(:,:,j),op1_ele(:,:,3*(j-1)+i),alpha=dcmplx(0.5_dp),beta=dcmplx(1))
+    !             ! Orbital basis version
+    !             ! call gemm(vk(:,:,j),lmat(:,:,i),lvmat,alpha=dcmplx(0.5_dp),beta=dcmplx(0))
+    !             ! call gemm(lmat(:,:,i),vk(:,:,j),lvmat,alpha=dcmplx(0.5_dp),beta=dcmplx(1))
+    !             ! call mat_ele(lvmat,Hk,op1_ele(:,:,3*(j-1)+i))
 
-                ! >>>>>>>>> For debugging >>>>>>
-                ! write(*,*) 'j, i', j, i
-                ! ! write(*,*) 'l^i'
-                ! ! write(*,*) lmat(:,5,i)
-                ! ! write(*,*) 'v_j'
-                ! ! write(*,*) vk(5,:,j)
-                ! write(*,*) 'lv_j^i'
-                ! write(*,*) lvmat(5,5)
-                ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
-                ! op1_ele(:,:,3*(j-1)+i)=lvmat
+    !             ! >>>>>>>>> For debugging >>>>>>
+    !             ! write(*,*) 'j, i', j, i
+    !             ! ! write(*,*) 'l^i'
+    !             ! ! write(*,*) lmat(:,5,i)
+    !             ! ! write(*,*) 'v_j'
+    !             ! ! write(*,*) vk(5,:,j)
+    !             ! write(*,*) 'lv_j^i'
+    !             ! write(*,*) lvmat(5,5)
+    !             ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+    !             ! op1_ele(:,:,3*(j-1)+i)=lvmat
 
-                ! ! >>>>>>>>> For debugging >>>>>>
-                ! write(*,*) 'eigenbasis'
-                ! write(*,*) op1_ele(:,:,3*(j-1)+i)
-                ! ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
-            end do
-        end do
+    !             ! ! >>>>>>>>> For debugging >>>>>>
+    !             ! write(*,*) 'eigenbasis'
+    !             ! write(*,*) op1_ele(:,:,3*(j-1)+i)
+    !             ! ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+    !         end do
+    !     end do
         ! stop "debug"
     else
-        stop 'calc must be one of cond, cisp, she, ohe, oree, fullohe, fulloree'
+        stop 'calc must be one of cond, cisp, she, ohe, oree'
     endif
 
     if ( any(inp%params%formulas == 22) .or. any(inp%params%formulas == 23)) then
         call model%create_vk_dk(k,vk_dk)
+        if (inp%rotate) then
+            do i=1,3
+                call rotate_matrix_vector_axis(vk_dk(:,:,:,i),inp%xaxis,inp%yaxis,inp%zaxis)
+                call rotate_matrix_vector_axis(vk_dk(:,:,i,:),inp%xaxis,inp%yaxis,inp%zaxis)
+            end do
+            print *, 'Warning : rotated vk_dk is not tested!'
+        endif
         allocate(vk_dk_ele(n_wann,n_wann,3,3))
         do i=1,3
             do j=1,3

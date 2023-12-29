@@ -114,6 +114,10 @@ type input_type
     integer :: order
     integer :: rank
 
+    ! Angles of the global axis in radian
+    real(dp) :: xaxis(3),yaxis(3),zaxis(3)
+    logical :: rotate
+
     contains
         procedure :: def_derived_vars 
         procedure :: test
@@ -227,6 +231,7 @@ subroutine read_input(inp)
     integer :: n_omegas
     real(dp) :: omega_min,omega_max,omg
     real(dp), allocatable :: omegas(:)
+    real(dp), allocatable :: zaxis(:),xaxis(:),yaxis(:)
 
     json = parse_input()
 
@@ -355,7 +360,8 @@ subroutine read_input(inp)
         allocate(omegas(1))
         omegas(1) = 0._dp
     endif
-    
+
+    !read the formulas    
     call json%get('calculation.formulas',f1,found)
     if (found) then
         allocate(formulas(1))
@@ -368,6 +374,7 @@ subroutine read_input(inp)
         endif
     endif
 
+    !read the projections
     call json%get('calculation.projections',atoms,found)
     if (found) then
         inp%n_projs_inp = size(atoms)
@@ -375,6 +382,30 @@ subroutine read_input(inp)
         inp%n_projs_inp = 0
     endif
 
+    !read global axis
+    call json%get('calculation.axis.z',zaxis,found)
+    if (found) then
+        inp%rotate = .true.
+        if (size(zaxis) /= 3) stop 'calculation.axis.z must be a 3D vector'
+        call json%get('calculation.axis.x',xaxis,found)
+        if (found) then
+            if (size(xaxis) /= 3) stop 'calculation.axis.x must be a 3D vector'
+            if (abs(dot_product(zaxis,xaxis)) > 1e-12) stop 'calculation.axis.z and calculation.axis.x must be orthogonal'
+        else
+            stop 'calculation.axis.x must be specified if calculation.axis.z is specified'
+        endif
+        inp%zaxis = zaxis(1:3)
+        inp%zaxis = inp%zaxis / sqrt(dot_product(zaxis,zaxis))
+        inp%xaxis = xaxis(1:3)
+        inp%xaxis = inp%xaxis / sqrt(dot_product(xaxis,xaxis))
+    else
+        inp%rotate = .false.
+        inp%zaxis = [0._dp,0._dp,1._dp]
+        inp%xaxis = [1._dp,0._dp,0._dp]
+    endif
+    inp%yaxis(1) = inp%zaxis(2) * inp%xaxis(3) - inp%zaxis(3) * inp%xaxis(2)
+    inp%yaxis(2) = inp%zaxis(3) * inp%xaxis(1) - inp%zaxis(1) * inp%xaxis(3)
+    inp%yaxis(3) = inp%zaxis(1) * inp%xaxis(2) - inp%zaxis(2) * inp%xaxis(1)
 
     call json%get('calculation.epsilon',inp%eps,found)
     if (.not. found) inp%eps = -1._dp

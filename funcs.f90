@@ -328,6 +328,34 @@ subroutine rotate_matrix_vector(mat,theta,phi)
     mat(:,:,:)=rot_mat(:,:,:)
 end subroutine
 
+subroutine rotate_matrix_vector_axis(mat,xaxis,yaxis,zaxis)
+    !--------------------------------------------------------------------------
+    ! Rotates a vector of matrices like (vx,vy,vz) with new coordinate system.
+    ! 
+    !
+    !Args:
+    !   mat: the spin matrices. This is overwritten on output
+    !   xaxis: the x-axis of the new coordinate system
+    !   yaxis: the y-axis of the new coordinate system
+    !   zaxis: the z-axis of the new coordinate system
+    !   !Returns:
+    !   mat: the rotated spin matrix
+    !--------------------------------------------------------------------------
+    complex(dp), intent(inout) :: mat(:,:,:)
+    real(dp), intent(in) :: xaxis(3),yaxis(3),zaxis(3)
+
+    integer :: n_wann,i
+    complex(dp), allocatable  :: rot_mat(:,:,:)
+    real(dp) :: xi,xj,xk,yi,yj,yk,zi,zj,zk
+
+    n_wann = size(mat,1)
+    allocate(rot_mat(n_wann,n_wann,3))
+    rot_mat(:,:,1)=xaxis(1)*mat(:,:,1)+xaxis(2)*mat(:,:,2)+xaxis(3)*mat(:,:,3)
+    rot_mat(:,:,2)=yaxis(1)*mat(:,:,1)+yaxis(2)*mat(:,:,2)+yaxis(3)*mat(:,:,3)
+    rot_mat(:,:,3)=zaxis(1)*mat(:,:,1)+zaxis(2)*mat(:,:,2)+zaxis(3)*mat(:,:,3)
+    mat(:,:,:)=rot_mat(:,:,:)
+end subroutine
+
 ! subroutine get_local_lmat(l, lmat)
 !     !--------------------------------------------------------------------------
 !     ! Returns the local orbital angular momentum matrices.
