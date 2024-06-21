@@ -171,7 +171,7 @@ subroutine response_k(k,model,inp,X,times)
 
 
     if (inp%linres == 'spectrum') then
-        allocate(X(n_wann,inp%n_params))
+        allocate(X(inp%n_x,inp%n_params))
         call spectral_function(w,inp,X)
         return 
     endif
@@ -1010,8 +1010,9 @@ subroutine spectral_function(w,inp,X)
         var = inp%params%get(l)
         Ef = inp%params%Efs(var(2))
         gam = inp%params%gammas(var(3))
+        X(1,l) = 0.0_dp
         do i=1, n_wann
-            X(i,l) = (gam/pi)*((w(i)-Ef)**2 + gam**2)
+            X(1,l) = X(1,l) + (gam/pi)*((w(i)-Ef)**2 + gam**2)
         end do
     end do
     return

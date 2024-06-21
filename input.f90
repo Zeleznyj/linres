@@ -481,6 +481,9 @@ subroutine def_derived_vars(self)
         self%n_op1 = 3
     else if (any(self%linres == ['she','ohe', 'fullohe'])) then
         self%n_op1 = 9
+    else if (self%linres == 'spectrum') then
+        self%n_op1 = 1
+        self%n_X = 1
     endif
 
     if ( self%order == 1 ) then
