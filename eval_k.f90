@@ -171,8 +171,8 @@ subroutine response_k(k,model,inp,X,times)
 
 
     if (inp%linres == 'spectrum') then
-        allocate(X(inp%n_x,inp%n_params))
-        call spectral_function(w,inp,X)
+        allocate(X(1,inp%n_params))
+        X(1,:) = spectral_function(w,inp,X)
         return 
     endif
 
@@ -974,7 +974,7 @@ function inter_eval2(gam,Ef,w,mat1,mat2) result(x)
 
 end function
 
-subroutine spectral_function(w,inp,X)
+function spectral_function(w,inp) result(x)
     !--------------------------------------------------------------------------
     !Evaluates response at one k-point for model and the input parameters in inp
     !
@@ -996,7 +996,7 @@ subroutine spectral_function(w,inp,X)
 
 
     type(input_type), intent(in) :: inp
-    real(dp), intent(out), allocatable :: X(:,:)
+    real(dp) :: x
     real(dp), intent(in), allocatable :: w(:)
     integer :: n_wann
     integer :: n_gam,nEf
@@ -1005,19 +1005,25 @@ subroutine spectral_function(w,inp,X)
     real(dp) :: gam,Ef
 
     n_wann = size(w)
-
-    do l=1, inp%n_params
-        var = inp%params%get(l)
-        Ef = inp%params%Efs(var(2))
-        gam = inp%params%gammas(var(3))
-        X(1,l) = 0.0_dp
-        do i=1, n_wann
-            X(1,l) = X(1,l) + (gam/pi)*((w(i)-Ef)**2 + gam**2)
-        end do
+    Ef = inp%params%Efs(1)
+    gam = inp%params%gammas(1)
+    x = 0.0_dp
+    do i=1, n_wann
+        x = x + (gam/pi)*((w(i)-Ef)**2 + gam**2)
     end do
-    return
 
-end subroutine
+    ! do l=1, inp%n_params
+    !     var = inp%params%get(l)
+    !     Ef = inp%params%Efs(var(2))
+    !     gam = inp%params%gammas(var(3))
+    !     x = 0.0_dp
+    !     do i=1, n_wann
+    !         x = x + (gam/pi)*((w(i)-Ef)**2 + gam**2)
+    !     end do
+    ! end do
+    return x
+
+end function
 
 end module
 
