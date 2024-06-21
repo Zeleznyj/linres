@@ -95,6 +95,9 @@ function get_unit_conversion_factor(inp,model) result(f)
     !elseif (inp%linres == 'cond2') then
         !just need to include the 2pi^3 factor which is missing in the integral
         !X = X 
+    elseif (inp%linres == 'spectrum') then
+        ! Arb. Unit
+        f=1.0_dp/(2*pi)**3 
     endif
 
 end function

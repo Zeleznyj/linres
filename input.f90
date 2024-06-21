@@ -482,6 +482,7 @@ subroutine def_derived_vars(self)
     else if (any(self%linres == ['she','ohe', 'fullohe'])) then
         self%n_op1 = 9
     else if (self%linres == 'spectrum') then
+        self%order = 0
         self%n_op1 = 1
         self%n_X = 1
     endif
@@ -498,6 +499,8 @@ subroutine def_derived_vars(self)
         else
             self%n_X = 27
         endif
+    else
+        self%n_X = 1
     endif
 
 
@@ -857,6 +860,8 @@ function get_tensor_rank(inp) result(rank)
         rank = 1
     elseif (any(inp%linres == ['she','ohe', 'fullohe'])) then
         rank = 2
+    else
+        rank=0
     endif
     rank = rank + inp%order
 end function

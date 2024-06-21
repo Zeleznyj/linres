@@ -171,9 +171,9 @@ subroutine response_k(k,model,inp,X,times)
 
 
     if (inp%linres == 'spectrum') then
-        allocate(X(1,inp%n_params))
-        X(1,:) = spectral_function(w,inp,X)
+        call spectral_function(w,inp, X)
         return 
+        print *, 'spectrum end'
     endif
 
     !timing1<<<<<<<<<<<<<<<<<<<<
@@ -974,7 +974,7 @@ function inter_eval2(gam,Ef,w,mat1,mat2) result(x)
 
 end function
 
-function spectral_function(w,inp) result(x)
+subroutine spectral_function(w,inp,X)
     !--------------------------------------------------------------------------
     !Evaluates response at one k-point for model and the input parameters in inp
     !
@@ -996,34 +996,30 @@ function spectral_function(w,inp) result(x)
 
 
     type(input_type), intent(in) :: inp
-    real(dp) :: x
-    real(dp), intent(in), allocatable :: w(:)
+    real(dp), intent(out), allocatable :: X(:,:)
+    real(dp), intent(in) :: w(:)
     integer :: n_wann
     integer :: n_gam,nEf
     integer :: i,j,l,m,n,q
     integer :: var(5),formula,gam_l,omg_l, tmp(5)
-    real(dp) :: gam,Ef
+    real(dp) :: gam,Ef, coeff
+
+    allocate(X(inp%n_X,inp%n_params))
 
     n_wann = size(w)
-    Ef = inp%params%Efs(1)
-    gam = inp%params%gammas(1)
-    x = 0.0_dp
-    do i=1, n_wann
-        x = x + (gam/pi)*((w(i)-Ef)**2 + gam**2)
+    do l=1, inp%n_params
+        var = inp%params%get(l)
+        Ef = inp%params%Efs(var(2))
+        gam = inp%params%gammas(var(3))
+        coeff=(gam/pi)/n_wann*eV
+        X(1,l) = 0.0_dp
+        do i=1, n_wann
+            X(1,l) = X(1,l) + coeff/((w(i)-Ef)**2 + gam**2)
+            ! print *, 'w(i)', w(i), 'A', coeff/((w(i)-Ef)**2 + gam**2)
+        end do
     end do
 
-    ! do l=1, inp%n_params
-    !     var = inp%params%get(l)
-    !     Ef = inp%params%Efs(var(2))
-    !     gam = inp%params%gammas(var(3))
-    !     x = 0.0_dp
-    !     do i=1, n_wann
-    !         x = x + (gam/pi)*((w(i)-Ef)**2 + gam**2)
-    !     end do
-    ! end do
-    return x
-
-end function
+end subroutine
 
 end module
 
