@@ -712,7 +712,7 @@ subroutine create_lmat_fplo(self,k,lmat,atom)
         ! endif
         ! call rotate_matrix_vector(lmat,eul_angle(2),eul_angle(1))
     ! endif
-    ! call Check_OAM_Argebra(lmat,n_wann)
+    ! call check_angl_mom_algebra(lmat,n_wann)
     ! stop 'debug'
 end subroutine
 
