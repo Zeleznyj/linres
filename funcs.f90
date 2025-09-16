@@ -265,40 +265,31 @@ subroutine convert_spherical_to_cubic(lmat,lnums,inverse)
         cnv_lsub=(0._dp,0._dp)
 
 
-        m_abs=0
-        im=l+1
-        ip=l+1
-        cnv_lsub(im,l+1)=1._dp
+        cnv_lsub(l+1,l+1)=1._dp
         do m_abs=1,l
             ! m<0
-            im=m_abs
+            im=l+1-m_abs
             ip=l+1-m_abs
-            cnv_lsub(im,l+1-m_abs)=img*rt1_2
-            ip=l+1+m_abs
-            cnv_lsub(im,l+1+m_abs)=rt1_2
-            ! m>0
-            im=2*l+2-m_abs
-            ip=l+1-m_abs
-            cnv_lsub(im,ip)=-img*rt1_2
+            cnv_lsub(im,ip)=img*rt1_2
             ip=l+1+m_abs
             cnv_lsub(im,ip)=rt1_2
+            ! m>0
+            sgn=1._dp-2._dp*mod(m_abs,2)
+            im=l+1+m_abs
+            ip=l+1-m_abs
+            cnv_lsub(im,ip)=-sgn*img*rt1_2
+            ip=l+1+m_abs
+            cnv_lsub(im,ip)=sgn*rt1_2
         end do
-        !!!!! This implementation is wrong !!!!!
-        !!!!! Wrong:    Y^r_lm = Im[Y_lm] = (Y_lm - (-)^mY_{l,-m})/2i !!!!!!
-        !!!!! Correct:  Y^r_lm = (Y_lm -Y_{l,-m})/2i !!!!!
-        !!!!! Wrong matrix
-        !!!!!       0.0-0.707107im  0+0im   0.707107+0.0im
-        !!!!!       0+0im         1+0im          0+0im
-        !!!!!       0.0-0.707107im  0+0im  -0.707107+0.0im
         ! cnv_lsub(l+1,l+1)=1._dp
         ! do im1=1,l
         !     im2=2*l+1-im1+1
         !     sgn=(1._dp-2._dp*mod(l+1-im1,2))
         !     ! im1 denote the index of |l,-m>
         !     ! im2 denote the index of |l,m>
-        !     cnv_lsub(im1,im1)=-img*rt1_2
+        !     cnv_lsub(im1,im1)=img*rt1_2
         !     cnv_lsub(im1,im2)=rt1_2
-        !     cnv_lsub(im2,im1)=sgn*img*rt1_2
+        !     cnv_lsub(im2,im1)=-sgn*img*rt1_2
         !     cnv_lsub(im2,im2)=sgn*rt1_2
         ! end do
         cnv_l(iwan:iwan+2*lsize-1:2,iwan:iwan+2*lsize-1:2) = cnv_lsub
