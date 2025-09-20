@@ -287,9 +287,9 @@ subroutine convert_spherical_to_cubic(lmat,lnums,inverse)
         !     sgn=(1._dp-2._dp*mod(l+1-im1,2))
         !     ! im1 denote the index of |l,-m>
         !     ! im2 denote the index of |l,m>
-        !     cnv_lsub(im1,im1)=img*rt1_2
+        !     cnv_lsub(im1,im1)=-img*rt1_2 ! sign is wrong
         !     cnv_lsub(im1,im2)=rt1_2
-        !     cnv_lsub(im2,im1)=-sgn*img*rt1_2
+        !     cnv_lsub(im2,im1)=sgn*img*rt1_2 sign is wrong
         !     cnv_lsub(im2,im2)=sgn*rt1_2
         ! end do
         cnv_l(iwan:iwan+2*lsize-1:2,iwan:iwan+2*lsize-1:2) = cnv_lsub
