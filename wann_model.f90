@@ -1251,8 +1251,8 @@ subroutine get_local_lmat_wan90(l, lmat)
             end if
             cmat(2*(im-1),l+1-(im-1))=rt1_2
             cmat(2*(im-1),l+1+(im-1))=sgn*rt1_2
-            cmat(2*im-1, l+1-(im-1))=rt1_2*img
-            cmat(2*im-1, l+1+(im-1))=-sgn*rt1_2*img
+            cmat(2*im-1, l+1-(im-1))=-rt1_2*img
+            cmat(2*im-1, l+1+(im-1))=sgn*rt1_2*img
         end if
     end do
 
