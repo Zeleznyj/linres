@@ -1,0 +1,97 @@
+module formula_specs
+!--------------------------------------------------------------------------
+!Single source of truth for per-formula metadata (the integer `formula` axis).
+!
+!Adding a new formula = add ONE row to get_formula_spec (plus the math kernel in
+!response_kernels). Response order, required parameters (eps/T/omega), velocity-
+!derivative need, and the gamma-scaling/distribution strategy all derive from it.
+!
+!Pure metadata: depends only on `constants`.
+!--------------------------------------------------------------------------
+use constants
+implicit none
+private
+
+public :: formula_spec_t, get_formula_spec, get_formula_order
+public :: GAMMA_INV, GAMMA_INV2, GAMMA_OMEGA, GAMMA_PER
+public :: KERNEL_LINRES, KERNEL_BOLTZ2
+
+!gamma_kind: how the result scales with the broadening Gamma, which controls the
+!reuse/distribution strategy in eval_k's evaluation loop.
+integer, parameter :: GAMMA_INV   = 1  ! ~1/Gamma : compute once, scale by gam/gammas(i)   (1,3)
+integer, parameter :: GAMMA_INV2  = 2  ! ~1/Gamma^2: compute once, scale by 1/gammas(i)^2   (21,22,23)
+integer, parameter :: GAMMA_OMEGA = 3  ! frequency dependent, no gamma reuse                (101-104)
+integer, parameter :: GAMMA_PER   = 4  ! computed per gamma, no reuse                        (2,11,12)
+
+!which evaluation kernel in response_kernels
+integer, parameter :: KERNEL_LINRES = 1   ! linres_eval     -> x(:,:)
+integer, parameter :: KERNEL_BOLTZ2 = 2   ! boltzmann2_eval -> x(:,:,:)
+
+type :: formula_spec_t
+    integer :: id          = 0
+    logical :: valid       = .false.
+    integer :: order       = 1
+    logical :: needs_eps   = .false.
+    logical :: needs_T     = .false.
+    logical :: needs_omega = .false.
+    logical :: needs_vk_dk = .false.
+    integer :: gamma_kind  = GAMMA_PER
+    integer :: kernel      = KERNEL_LINRES
+end type
+
+contains
+
+pure function get_formula_spec(id) result(f)
+    !--------------------------------------------------------------------------
+    !The formula registry. One row per implemented formula. Keyword component
+    !initialisation is used to avoid positional-constructor mistakes.
+    !(Formula 24 is intentionally absent: boltzmann2_eval does not implement it
+    ! and the original get_formula_order did not classify it.)
+    !--------------------------------------------------------------------------
+    integer, intent(in) :: id
+    type(formula_spec_t) :: f
+
+    select case (id)
+    case (1)    ! Drude (zero-T), Poisson-kernel delta; needs epsilon
+        f = formula_spec_t(id=1,  valid=.true., order=1, needs_eps=.true., &
+                           gamma_kind=GAMMA_INV,  kernel=KERNEL_LINRES)
+    case (2)    ! both-band Lorentzian product
+        f = formula_spec_t(id=2,  valid=.true., order=1, &
+                           gamma_kind=GAMMA_PER,  kernel=KERNEL_LINRES)
+    case (3)    ! Fermi-Dirac derivative (thermal Drude); needs T
+        f = formula_spec_t(id=3,  valid=.true., order=1, needs_T=.true., &
+                           gamma_kind=GAMMA_INV,  kernel=KERNEL_LINRES)
+    case (11)   ! interband (imaginary part)
+        f = formula_spec_t(id=11, valid=.true., order=1, &
+                           gamma_kind=GAMMA_PER,  kernel=KERNEL_LINRES)
+    case (12)   ! interband (real part, log term)
+        f = formula_spec_t(id=12, valid=.true., order=1, &
+                           gamma_kind=GAMMA_PER,  kernel=KERNEL_LINRES)
+    case (101:104)  ! frequency-dependent optical conductivity; needs omega
+        f = formula_spec_t(id=id, valid=.true., order=1, needs_omega=.true., &
+                           gamma_kind=GAMMA_OMEGA, kernel=KERNEL_LINRES)
+    case (21)   ! 2nd-order Boltzmann; needs T
+        f = formula_spec_t(id=21, valid=.true., order=2, needs_T=.true., &
+                           gamma_kind=GAMMA_INV2, kernel=KERNEL_BOLTZ2)
+    case (22)   ! 2nd-order Boltzmann + velocity derivative; needs T, vk_dk
+        f = formula_spec_t(id=22, valid=.true., order=2, needs_T=.true., needs_vk_dk=.true., &
+                           gamma_kind=GAMMA_INV2, kernel=KERNEL_BOLTZ2)
+    case (23)   ! 21 + 22; needs T, vk_dk
+        f = formula_spec_t(id=23, valid=.true., order=2, needs_T=.true., needs_vk_dk=.true., &
+                           gamma_kind=GAMMA_INV2, kernel=KERNEL_BOLTZ2)
+    case default
+        f%id = id
+        f%valid = .false.
+    end select
+end function
+
+pure function get_formula_order(id) result(order)
+    !backwards-compatible helper (was a free function in input.f90)
+    integer, intent(in) :: id
+    integer :: order
+    type(formula_spec_t) :: f
+    f = get_formula_spec(id)
+    order = f%order
+end function
+
+end module

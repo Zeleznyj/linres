@@ -1,6 +1,8 @@
 module input
 use constants
 use json_module
+use quantity_specs
+use formula_specs, only: get_formula_order, get_formula_spec, formula_spec_t
 use iso_fortran_env, only: stdin => input_unit
 
 implicit none
@@ -457,6 +459,7 @@ subroutine def_derived_vars(self)
 
     real(dp), allocatable :: formula_orders(:)
     integer :: i,n_fors
+    type(quantity_spec_t) :: spec
 
     self%n_projs_inp = self%params%n_projs_inp
     self%n_params = self%params%n_params
@@ -475,53 +478,32 @@ subroutine def_derived_vars(self)
         self%order = formula_orders(1)
     endif
 
-    if (self%linres == 'cisp') then
-        self%n_op1 = self%params%n_projs*3
-    else if (any(self%linres == ['cond','oree','fulloree'])) then
-        self%n_op1 = 3
-    else if (any(self%linres == ['she','ohe', 'fullohe'])) then
-        self%n_op1 = 9
-    else if (self%linres == 'spectrum') then
-        self%order = 0
-        self%n_op1 = 1
-        self%n_X = 1
-    endif
-
-    if ( self%order == 1 ) then
-        if (any(self%linres == ['she','ohe', 'fullohe'])) then
-            self%n_X = 27
-        else
-            self%n_X = 9
-        endif
-    else if (self%order == 2 ) then
-        if (any(self%linres == ['she','ohe', 'fullohe'])) then
-            self%n_X = 27*3
-        else
-            self%n_X = 27
-        endif
-    else
-        self%n_X = 1
-    endif
-
+    !All quantity-dependent sizes derive from the quantity registry (the former
+    !n_op1 / n_X if-ladders). spectrum forces order 0; n_X = 3**(base_rank+order).
+    spec = get_quantity_spec(self%linres)
+    if (spec%is_spectrum) self%order = 0
+    self%n_op1 = spec_n_op1(spec, self%params%n_projs)
+    self%n_X   = spec_n_X(spec, self%order)
 
 end subroutine
 
 subroutine test(self,mode)
     class(input_type) :: self
     character(len=:), allocatable, intent(in), optional :: mode
-    
+
     character(len=:), allocatable :: mode2
     integer :: i
+    type(formula_spec_t) :: fs
+    type(quantity_spec_t) :: qs
 
     if (.not. present(mode)) mode2 = 'linres'
 
-    !calc
+    !calc (the set of valid quantities now lives in the quantity registry)
     if ( mode2 == 'linres' ) then
         if ( self%linres == 'None' ) stop 'Calc must be defined.'
-        !if (.not. any((/ 'cond','cisp','she'/) == self%linres)) then
-        ! if (.not. any( [ character(len=5) ::  'cond','cisp','she','ohe','oree' ] == self%linres)) then
-        !     stop 'calc must be one of cond, cisp, she, ohe, oree'
-        ! endif
+        if (.not. quantity_is_valid(self%linres)) then
+            stop 'calc must be one of cond, cisp, she, ohe, oree, spectrum'
+        endif
     endif
 
     !model
@@ -545,30 +527,28 @@ subroutine test(self,mode)
         endif
     endif
 
-    !check epsilon, T and omega
+    !check epsilon, T and omega (required-parameter rules come from the formula registry)
     do i=1, size(self%params%formulas)
         if (mode2 == 'linres' ) then
-            if ( self%params%formulas(i) == 1) then
-                if ( self%eps == -1._dp ) stop 'Epsilon must be specified if formula 1 is used'
+            fs = get_formula_spec(self%params%formulas(i))
+            if ( fs%needs_eps .and. self%eps == -1._dp ) then
+                stop 'Epsilon must be specified for the chosen formula'
             endif
-            if ( any (self%params%formulas(i) == [3,21,22,23])) then
-                if ( self%T == -1._dp ) stop 'temperature must be specified if formulas 3,21,22,23 are used'
+            if ( fs%needs_T .and. self%T == -1._dp ) then
+                stop 'temperature must be specified for the chosen formula'
             endif
-            if ( any (self%params%formulas(i) == [101,102,103,104])) then
+            if ( fs%needs_omega ) then
                 if ( self%params%n_omegas == 1 ) then
-                    if ( self%params%omegas(1) == 0._dp ) stop 'Omega must be specified if formulas [101,102,103,104] are used'
+                    if ( self%params%omegas(1) == 0._dp ) stop 'Omega must be specified for the chosen formula'
                 end if
             endif
         endif
     end do
 
-    !projections
+    !projections (only cisp allows projections; rule comes from the quantity registry)
     if (mode2 == 'linres' ) then
-        if ( self%n_projs_inp > 0 .and. ( self%linres == 'cond' .or. &
-                                     self%linres == 'she' .or. & 
-                                     self%linres == 'ohe' .or. & 
-                                     self%linres == 'fullohe' .or. & 
-                                     self%linres == 'cond2') ) then
+        qs = get_quantity_spec(self%linres)
+        if ( self%n_projs_inp > 0 .and. (.not. qs%allows_projections) ) then
             stop 'Projections only allowed for cisp.'
         endif
     endif
@@ -842,28 +822,13 @@ subroutine read_structure(latt_vecs)
     endif
 end subroutine
 
-function get_formula_order(n_for) result(order)
-    integer, intent(in) :: n_for
-    integer :: order
-    
-    if (any(n_for == [1,2,3,11,12,101,102,103,104])) order = 1
-
-    if (any(n_for == [21,22,23])) order = 2
-
-end function
-
+! get_formula_order now lives in formula_specs (imported above and re-exported
+! implicitly via use). get_tensor_rank delegates to the quantity registry.
 function get_tensor_rank(inp) result(rank)
     type(input_type), intent(in) :: inp
     integer :: rank
 
-    if (any(inp%linres == ['cisp','cond','oree','fulloree'])) then
-        rank = 1
-    elseif (any(inp%linres == ['she','ohe', 'fullohe'])) then
-        rank = 2
-    else
-        rank=0
-    endif
-    rank = rank + inp%order
+    rank = spec_tensor_rank(get_quantity_spec(inp%linres), inp%order)
 end function
 
 end module

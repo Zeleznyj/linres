@@ -208,6 +208,7 @@ subroutine create_smat(self,k,smat,atom)
     type(projs_type) :: projs
 
     integer :: i,orb,n_wann
+    logical :: is_total
 
     if ( present(atom) ) then
         projs = self%projs
@@ -218,8 +219,16 @@ subroutine create_smat(self,k,smat,atom)
     allocate(smat(n_wann,n_wann,3))
     smat(:,:,:) = 0._dp
     
-    if ((.not. present(atom)) .or. (atom == 0)) then
-    
+    !Fortran does not guarantee short-circuit .or.; determine the no-projection
+    !case without referencing atom when absent (gfortran segfaults otherwise).
+    if (present(atom)) then
+        is_total = (atom == 0)
+    else
+        is_total = .true.
+    end if
+
+    if (is_total) then
+
         !sigma_x
         do i =1,n_wann/2
             smat(i,n_wann/2+i,1) = 1._dp

@@ -971,6 +971,7 @@ subroutine create_smat(self,k,smat,atom)
 
     type(projs_type) :: projs
     integer :: i,orb,n_wann,n,m,atom_index,n_orb,m_orb
+    integer :: n_atoms_cache
     real(dp) :: latt_vecs(3,3) !lattice vectors
     real(dp) :: r(3)
     complex(dp), allocatable :: exps_vec(:)
@@ -981,7 +982,12 @@ subroutine create_smat(self,k,smat,atom)
     allocate(smat(n_wann,n_wann,3))
     smat(:,:,:) = 0._dp
 
-    if ((.not. present(atom)) .or. (atom == 0)) then
+    !NOTE: Fortran does not guarantee short-circuit .or., so `atom` must not be
+    !referenced in the same expression as present(atom) (dereferences an absent
+    !optional -> segfault under gfortran; ifort happened to tolerate it).
+    if (.not. present(atom)) then
+        atom_index = 0
+    else if (atom == 0) then
         atom_index = 0
     else
         atom_index = atom
@@ -993,11 +999,23 @@ subroutine create_smat(self,k,smat,atom)
         end if
         projs = self%projs
     end if
-    
+
+    !cache index 0 = total (no projection); 1..n_atoms = per-atom projections.
+    !When no projections are defined (e.g. she/ohe), only index 0 is used.
+    !NOTE: previously the cache was dimensioned 0:projs%n_atoms even when the
+    !local projs was never assigned (atom not present), reading an
+    !uninitialized value -> garbage bounds (huge/NaN smat, segfaults under
+    !gfortran; ifort happened to read 0). Size from projs_defined instead.
+    if (self%projs_defined) then
+        n_atoms_cache = self%projs%n_atoms
+    else
+        n_atoms_cache = 0
+    end if
+
     if (.not. allocated(self%smat_is_calculated)) then
-        allocate(self%smat_is_calculated(0:projs%n_atoms))
+        allocate(self%smat_is_calculated(0:n_atoms_cache))
         self%smat_is_calculated = .false.
-        allocate(self%smat_calc(self%n_orb,self%n_orb,3,0:projs%n_atoms))
+        allocate(self%smat_calc(self%n_orb,self%n_orb,3,0:n_atoms_cache))
         self%smat_calc(:,:,:,:) = 0_dp
     end if
 

@@ -1,0 +1,264 @@
+module quantity_ops
+!--------------------------------------------------------------------------
+!Polymorphic construction of the first operator (op1) for each response
+!quantity. This replaces the large if-else ladder that used to live in
+!eval_k's response_k.
+!
+!  response_quantity (abstract)            build_op1 deferred
+!    |- conductivity_quantity              op1 = velocity matrix elements
+!    |- vector_quantity (abstract)         vector op -> mat_ele, optional per-projection
+!    |    |- cisp_quantity                 spin vector, per atom projection
+!    |    |- oree_quantity                 orbital angular-momentum vector
+!    |- anticommutator_quantity (abstract) 1/2 {A, v}, shared 3x3 loop
+!         |- she_quantity                  A = spin
+!         |- ohe_quantity                  A = orbital
+!
+!Adding a quantity that reuses one of these patterns needs only a registry row
+!in quantity_specs + (at most) a tiny concrete type here. Lives after the model
+!modules in the build so it may depend on generic_model without a cycle; eval_k
+!uses it.
+!--------------------------------------------------------------------------
+use constants
+use input, only: input_type
+use generic_model, only: gen_model
+use eval_k_helpers, only: mat_ele, tic, toc
+use funcs, only: rotate_matrix_vector_axis
+use blas95, only: gemm
+use quantity_specs, only: get_quantity_spec, quantity_spec_t, spec_n_op12, &
+    OP_VELOCITY, OP_SPIN, OP_ORBITAL, OP_ANTICOMM_SV, OP_ANTICOMM_LV
+implicit none
+private
+public :: response_quantity, make_quantity
+
+type, abstract :: response_quantity
+    integer :: n_op12 = 3       ! per-projection operator block size (3 or 9)
+contains
+    procedure(build_op1_i), deferred :: build_op1
+end type
+
+type, extends(response_quantity) :: conductivity_quantity
+contains
+    procedure :: build_op1 => build_cond
+end type
+
+type, extends(response_quantity), abstract :: vector_quantity
+contains
+    procedure :: build_op1 => build_vector
+    procedure(make_vector_i), deferred :: make_vector
+    procedure :: per_projection => vq_per_projection_default
+end type
+
+type, extends(vector_quantity) :: cisp_quantity
+contains
+    procedure :: make_vector => make_spin_vector
+    procedure :: per_projection => cisp_per_projection
+end type
+
+type, extends(vector_quantity) :: oree_quantity
+contains
+    procedure :: make_vector => make_orbital_vector
+end type
+
+type, extends(response_quantity), abstract :: anticommutator_quantity
+contains
+    procedure :: build_op1 => build_anticommutator
+    procedure(make_op_i), deferred :: make_op
+end type
+
+type, extends(anticommutator_quantity) :: she_quantity
+contains
+    procedure :: make_op => make_op_spin
+end type
+
+type, extends(anticommutator_quantity) :: ohe_quantity
+contains
+    procedure :: make_op => make_op_orbital
+end type
+
+abstract interface
+    subroutine build_op1_i(self, model, inp, k, Hk, vk, vk_ele, op1_ele, times)
+        import :: response_quantity, gen_model, input_type, dp
+        class(response_quantity), intent(in) :: self
+        class(gen_model) :: model
+        type(input_type), intent(in) :: inp
+        real(dp), intent(in) :: k(3)
+        complex(dp), intent(in) :: Hk(:,:), vk(:,:,:), vk_ele(:,:,:)
+        complex(dp), intent(out) :: op1_ele(:,:,:)
+        real(dp), optional, intent(inout) :: times(10,2)
+    end subroutine
+
+    subroutine make_vector_i(self, model, k, inp, vec, atom)
+        import :: vector_quantity, gen_model, input_type, dp
+        class(vector_quantity), intent(in) :: self
+        class(gen_model) :: model
+        real(dp), intent(in) :: k(3)
+        type(input_type), intent(in) :: inp
+        complex(dp), allocatable, intent(out) :: vec(:,:,:)
+        integer, optional, intent(in) :: atom
+    end subroutine
+
+    subroutine make_op_i(self, model, k, A)
+        import :: anticommutator_quantity, gen_model, dp
+        class(anticommutator_quantity), intent(in) :: self
+        class(gen_model) :: model
+        real(dp), intent(in) :: k(3)
+        complex(dp), allocatable, intent(out) :: A(:,:,:)
+    end subroutine
+end interface
+
+contains
+
+function make_quantity(inp) result(q)
+    !factory: maps the quantity registry's op_kind to a concrete type
+    type(input_type), intent(in) :: inp
+    class(response_quantity), allocatable :: q
+    type(quantity_spec_t) :: spec
+
+    spec = get_quantity_spec(inp%linres)
+    select case (spec%op_kind)
+    case (OP_VELOCITY);    allocate(conductivity_quantity :: q)
+    case (OP_SPIN);        allocate(cisp_quantity          :: q)
+    case (OP_ORBITAL);     allocate(oree_quantity          :: q)
+    case (OP_ANTICOMM_SV); allocate(she_quantity           :: q)
+    case (OP_ANTICOMM_LV); allocate(ohe_quantity           :: q)
+    case default
+        stop 'make_quantity: no operator builder for this quantity'
+    end select
+    q%n_op12 = spec_n_op12(spec)
+end function
+
+!=== conductivity: op1 = velocity matrix elements ========================
+subroutine build_cond(self, model, inp, k, Hk, vk, vk_ele, op1_ele, times)
+    class(conductivity_quantity), intent(in) :: self
+    class(gen_model) :: model
+    type(input_type), intent(in) :: inp
+    real(dp), intent(in) :: k(3)
+    complex(dp), intent(in) :: Hk(:,:), vk(:,:,:), vk_ele(:,:,:)
+    complex(dp), intent(out) :: op1_ele(:,:,:)
+    real(dp), optional, intent(inout) :: times(10,2)
+
+    op1_ele = vk_ele
+end subroutine
+
+!=== vector quantities (cisp, oree): vector op -> mat_ele ================
+subroutine build_vector(self, model, inp, k, Hk, vk, vk_ele, op1_ele, times)
+    class(vector_quantity), intent(in) :: self
+    class(gen_model) :: model
+    type(input_type), intent(in) :: inp
+    real(dp), intent(in) :: k(3)
+    complex(dp), intent(in) :: Hk(:,:), vk(:,:,:), vk_ele(:,:,:)
+    complex(dp), intent(out) :: op1_ele(:,:,:)
+    real(dp), optional, intent(inout) :: times(10,2)
+
+    complex(dp), allocatable :: vec(:,:,:)
+    integer :: n, i, base
+
+    if (self%per_projection()) then
+        ! cisp: one spin vector per atom projection, packed into op1_ele
+        do n = 1, inp%params%n_projs
+            call tic(times,3)
+            call self%make_vector(model, k, inp, vec, atom=inp%params%projs(n))
+            if (inp%rotate) call rotate_matrix_vector_axis(vec,inp%xaxis,inp%yaxis,inp%zaxis)
+            call toc(times,3)
+            call tic(times,4)
+            base = (n-1)*3
+            do i = 1, 3
+                call mat_ele(vec(:,:,i), Hk, op1_ele(:,:,base+i))
+            end do
+            call toc(times,4)
+        end do
+    else
+        ! oree: single orbital vector
+        call tic(times,3)
+        call self%make_vector(model, k, inp, vec)
+        if (inp%rotate) call rotate_matrix_vector_axis(vec,inp%xaxis,inp%yaxis,inp%zaxis)
+        call toc(times,3)
+        do i = 1, 3
+            call mat_ele(vec(:,:,i), Hk, op1_ele(:,:,i))
+        end do
+    end if
+end subroutine
+
+logical function vq_per_projection_default(self) result(p)
+    class(vector_quantity), intent(in) :: self
+    p = .false.
+end function
+
+logical function cisp_per_projection(self) result(p)
+    class(cisp_quantity), intent(in) :: self
+    p = .true.
+end function
+
+subroutine make_spin_vector(self, model, k, inp, vec, atom)
+    class(cisp_quantity), intent(in) :: self
+    class(gen_model) :: model
+    real(dp), intent(in) :: k(3)
+    type(input_type), intent(in) :: inp
+    complex(dp), allocatable, intent(out) :: vec(:,:,:)
+    integer, optional, intent(in) :: atom
+
+    call model%create_smat(k, vec, atom)
+end subroutine
+
+subroutine make_orbital_vector(self, model, k, inp, vec, atom)
+    class(oree_quantity), intent(in) :: self
+    class(gen_model) :: model
+    real(dp), intent(in) :: k(3)
+    type(input_type), intent(in) :: inp
+    complex(dp), allocatable, intent(out) :: vec(:,:,:)
+    integer, optional, intent(in) :: atom
+
+    call model%create_lmat(k, vec)
+end subroutine
+
+!=== anticommutator quantities (she, ohe): 1/2 {A, v} ====================
+subroutine build_anticommutator(self, model, inp, k, Hk, vk, vk_ele, op1_ele, times)
+    class(anticommutator_quantity), intent(in) :: self
+    class(gen_model) :: model
+    type(input_type), intent(in) :: inp
+    real(dp), intent(in) :: k(3)
+    complex(dp), intent(in) :: Hk(:,:), vk(:,:,:), vk_ele(:,:,:)
+    complex(dp), intent(out) :: op1_ele(:,:,:)
+    real(dp), optional, intent(inout) :: times(10,2)
+
+    complex(dp), allocatable :: A(:,:,:)
+    complex(dp), allocatable :: avmat(:,:)
+    integer :: i, j, n_wann
+
+    n_wann = size(Hk,1)
+    allocate(avmat(n_wann,n_wann))
+
+    call tic(times,3)
+    call self%make_op(model, k, A)
+    if (inp%rotate) call rotate_matrix_vector_axis(A,inp%xaxis,inp%yaxis,inp%zaxis)
+    call toc(times,3)
+
+    do i = 1, 3
+        do j = 1, 3
+            !1/2 of the anticommutator of A_i and v_j
+            call gemm(vk(:,:,j), A(:,:,i), avmat, alpha=dcmplx(0.5_dp), beta=dcmplx(0))
+            call gemm(A(:,:,i), vk(:,:,j), avmat, alpha=dcmplx(0.5_dp), beta=dcmplx(1))
+            call mat_ele(avmat, Hk, op1_ele(:,:,3*(j-1)+i))
+        end do
+    end do
+end subroutine
+
+subroutine make_op_spin(self, model, k, A)
+    class(she_quantity), intent(in) :: self
+    class(gen_model) :: model
+    real(dp), intent(in) :: k(3)
+    complex(dp), allocatable, intent(out) :: A(:,:,:)
+
+    call model%create_smat(k, A)
+end subroutine
+
+subroutine make_op_orbital(self, model, k, A)
+    class(ohe_quantity), intent(in) :: self
+    class(gen_model) :: model
+    real(dp), intent(in) :: k(3)
+    complex(dp), allocatable, intent(out) :: A(:,:,:)
+
+    call model%create_lmat(k, A)
+end subroutine
+
+end module

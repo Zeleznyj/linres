@@ -417,7 +417,7 @@ function Fermi_Dirac_d1(E,Ef,T,tres) result(f)
     integer :: tres_in
     real(dp) :: kT
 
-    if (not(present(tres))) then
+    if (.not. present(tres)) then
         tres_in = 50
     else
         tres_in = tres
@@ -444,7 +444,7 @@ function Fermi_Dirac_d2(E,Ef,T,tres) result(f)
     integer :: tres_in
     real(dp) :: kT
 
-    if (not(present(tres))) then
+    if (.not. present(tres)) then
         tres_in = 50
     else
         tres_in = tres

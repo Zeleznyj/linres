@@ -10,7 +10,7 @@ target = linres.f90
 output = linres.x
 compiler  = intel
 fc = mpiifort
-exclude_dirs = json-fortran
+exclude_dirs = json-fortran compat
 dependon = ./json-fortran/json-fortran.fobis:static-intel((direct))
 
 [release]
