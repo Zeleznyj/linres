@@ -4,10 +4,12 @@ program linres
 !tb Hamiltonian or an empirical tight-binding Hamiltonian
 !--------------------------------------------------------------------------
 
+use mpi
 use constants
 use input, only: read_input
 use response, only: calculate_response
-use k_resolved, only: calculate_k_resolved
+use k_resolved, only: calculate_k_resolved_para
+use bands, only: calculate_bands
 use wann_model_mod
 use tb_model_mod
 use Rashba_model_mod
@@ -15,9 +17,9 @@ use fplo_model_mod
 implicit none
 
 type(input_type) :: inp
+type(bands_input_type) :: bands_inp
 class(gen_model), allocatable :: model
 integer :: ierr,rank,ntasks
-
 
 call mpi_init(ierr)
 call mpi_comm_rank(mpi_comm_world,rank,ierr)
@@ -25,6 +27,15 @@ call mpi_comm_size(mpi_comm_world,ntasks,ierr)
 
 if (rank == 0) then
     write(*,*) 'Linres ', version
+endif
+
+if (rank == 0) then 
+    write(*,*) 'Parsed input'
+    write(*,*) '*****************************'
+    write(*,*) 'Version: ', version
+    call write_input()
+    write(*,*) '*****************************'
+    write(*,*) ''
 endif
 
 call read_input(inp)
@@ -45,11 +56,21 @@ call model%init()
 
 if (inp%mode == 'response') then
     call calculate_response(inp,model)
+elseif (inp%mode == 'bands') then
+    call read_bands_input(bands_inp)
+    if (bands_inp%mode == 'k_resolved') then
+        call calculate_k_resolved_para(inp,model)
+    else
+        call calculate_bands(inp,bands_inp,model)
+    endif
 elseif (inp%mode == 'k_resolved') then
-    if (ntasks > 1) stop 'The k resolved mode is not parallelized, run with 1 process only'
-    call calculate_k_resolved(inp,model)
+    call calculate_k_resolved_para(inp,model)
 else
     stop 'ERROR: Unknown mode'
+endif
+
+if (rank == 0) then
+    write(*,*) 'Linres finished'
 endif
 
 call mpi_finalize(ierr)

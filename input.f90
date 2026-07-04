@@ -1,6 +1,8 @@
 module input
 use constants
 use json_module
+use quantity_specs
+use formula_specs, only: get_formula_order, get_formula_spec, formula_spec_t
 use iso_fortran_env, only: stdin => input_unit
 
 implicit none
@@ -15,17 +17,18 @@ type params_type
     !The parameters are stored as a 1D array, which contains all combinations of
     !parameters
     !Right now the iterable parameters are: 
-    !Formula, Fermi level, Gamma, Projection
+    !Formula, Fermi level, Gamma, Projection, Omega
     !This could easily be expanded in the future
     !
-    !That is for each l, we have (formula,Ef,gamma,projection)
+    !That is for each l, we have (formula,Ef,gamma,projection, omega)
     !
     !To initialize do
     !    params%init(Formulas,Efs,gammas)
     !or
-    !    params%init(Formulas,Efs,gammas,projections)
+    !    params%init(Formulas,Efs,gammas,projections, omegas)
     !
     !If projections are not included then only the total projection is added.
+    !If omegas are not included then [0._dp] is added.
     !
     !The parameter ranges for individual parameters can be accessed through:
     !
@@ -33,22 +36,24 @@ type params_type
     !-params%Efs
     !-params%gammas
     !-params%projs
+    !-params%omegas
     !
     !The parameters for a parameter set with index l can be accessed by:
     !-param%formula(l)
     !-param%Ef(l)
     !-param%gamma(l)
     !-param%projection(l)
+    !-param%omega(l)
     !
     !Or using get, it is possible to get positions in the individual parameter ranges:
     !
-    ![p1,p2,p3,p4] = param%get(l)
+    ![p1,p2,p3,p4,p5] = param%get(l)
     !param%formula(l) = param%formulas(p1) ...
     !
     !Conversely the index of a parameter set can be obtained through get_r:
     !
     !For (formula=params%formulas(p1),Ef=params%Efs(p2),..)
-    !l = params%get_r([p1,p2,p3,p4])
+    !l = params%get_r([p1,p2,p3,p4,p5])
     !
     !--------------------------------------------------------------------------
 
@@ -58,11 +63,13 @@ type params_type
     integer :: n_formulas
     integer :: n_projs
     integer :: n_projs_inp
+    integer :: n_omegas
 
     real(dp), allocatable :: gammas(:)
     real(dp), allocatable :: Efs(:)
     integer, allocatable :: formulas(:)
     integer, allocatable :: projs(:)
+    real(dp), allocatable :: omegas(:)
 
     integer, allocatable :: params_list(:,:)
 
@@ -75,6 +82,7 @@ type params_type
         procedure :: Ef => get_Ef
         procedure :: formula => get_formula
         procedure :: proj => get_proj
+        procedure :: omega => get_omega
         procedure :: get_r
 end type
 
@@ -94,6 +102,7 @@ type input_type
     integer :: nk(3)
     real(dp) :: eps
     real(dp) :: T
+    real(dp) :: zero_cutoff
     type(params_type) :: params
     type(k_resolved_type) :: k_resolved_input
 
@@ -106,6 +115,10 @@ type input_type
     integer :: n_X
     integer :: order
     integer :: rank
+
+    ! Angles of the global axis in radian
+    real(dp) :: xaxis(3),yaxis(3),zaxis(3)
+    logical :: rotate
 
     contains
         procedure :: def_derived_vars 
@@ -125,6 +138,7 @@ type bands_input_type
     character(1), allocatable :: kpts_names(:)
     logical :: print_Ham
     logical :: plot_3d
+    character(len=:), allocatable :: mode
 end type
 
 contains
@@ -216,6 +230,10 @@ subroutine read_input(inp)
     real(dp), allocatable :: Efs(:), Efs2(:)
     integer ::  f1
     integer, allocatable :: f1a(:)
+    integer :: n_omegas
+    real(dp) :: omega_min,omega_max,omg
+    real(dp), allocatable :: omegas(:)
+    real(dp), allocatable :: zaxis(:),xaxis(:),yaxis(:)
 
     json = parse_input()
 
@@ -310,7 +328,42 @@ subroutine read_input(inp)
             endif
         endif
     endif
-    
+
+    ! read omegas
+    call json%get('calculation.omegas.min',omega_min,found)
+    if (found) then
+        call json%get('calculation.omegas.max',omega_max,found)
+        if (.not. found) stop 'When omegas.min is present omegas.max must be present too.'
+
+        call json%get('calculation.omegas.n',n_omegas,found)
+        if (.not. found) stop 'When omegas.min is present n_omegas must be present too.'
+
+        if (omega_min < 0._dp .or. omega_max < 0._dp) stop 'omega must be positive'
+
+        allocate(omegas(n_omegas))
+        if (n_omegas == 1) then
+            omegas(1) = omega_min
+        else
+            do i=1,n_omegas
+                omegas(i) = (omega_max-omega_min)*(i-1)/(n_omegas-1) + omega_min
+            end do
+        endif
+    else
+        call json%get('calculation.omegas',omg,found)
+        if (found) then
+            allocate(omegas(1))
+            omegas(1) = omg
+        else
+            call json%get('calculation.omegas',omegas,found)
+        endif
+    endif
+
+    if (.not. allocated(omegas) )then
+        allocate(omegas(1))
+        omegas(1) = 0._dp
+    endif
+
+    !read the formulas    
     call json%get('calculation.formulas',f1,found)
     if (found) then
         allocate(formulas(1))
@@ -323,6 +376,7 @@ subroutine read_input(inp)
         endif
     endif
 
+    !read the projections
     call json%get('calculation.projections',atoms,found)
     if (found) then
         inp%n_projs_inp = size(atoms)
@@ -330,6 +384,30 @@ subroutine read_input(inp)
         inp%n_projs_inp = 0
     endif
 
+    !read global axis
+    call json%get('calculation.axis.z',zaxis,found)
+    if (found) then
+        inp%rotate = .true.
+        if (size(zaxis) /= 3) stop 'calculation.axis.z must be a 3D vector'
+        call json%get('calculation.axis.x',xaxis,found)
+        if (found) then
+            if (size(xaxis) /= 3) stop 'calculation.axis.x must be a 3D vector'
+            if (abs(dot_product(zaxis,xaxis)) > 1e-12) stop 'calculation.axis.z and calculation.axis.x must be orthogonal'
+        else
+            stop 'calculation.axis.x must be specified if calculation.axis.z is specified'
+        endif
+        inp%zaxis = zaxis(1:3)
+        inp%zaxis = inp%zaxis / sqrt(dot_product(zaxis,zaxis))
+        inp%xaxis = xaxis(1:3)
+        inp%xaxis = inp%xaxis / sqrt(dot_product(xaxis,xaxis))
+    else
+        inp%rotate = .false.
+        inp%zaxis = [0._dp,0._dp,1._dp]
+        inp%xaxis = [1._dp,0._dp,0._dp]
+    endif
+    inp%yaxis(1) = inp%zaxis(2) * inp%xaxis(3) - inp%zaxis(3) * inp%xaxis(2)
+    inp%yaxis(2) = inp%zaxis(3) * inp%xaxis(1) - inp%zaxis(1) * inp%xaxis(3)
+    inp%yaxis(3) = inp%zaxis(1) * inp%xaxis(2) - inp%zaxis(2) * inp%xaxis(1)
 
     call json%get('calculation.epsilon',inp%eps,found)
     if (.not. found) inp%eps = -1._dp
@@ -344,12 +422,12 @@ subroutine read_input(inp)
      endif
     
     if (allocated(atoms)) then
-        call inp%params%init(formulas,Efs2,gammas,atoms)
+        call inp%params%init(formulas,Efs2,gammas,atoms,omegas=omegas)
     else
-        call inp%params%init(formulas,Efs2,gammas)
+        call inp%params%init(formulas,Efs2,gammas,omegas=omegas)
     endif
 
-    if (inp%mode == 'k_resolved') then
+    if (inp%mode == 'k_resolved' .or. inp%mode == 'bands') then
 
         call json%get('calculation.k_resolved.output_file',inp%k_resolved_input%output_file,found)
         if (.not. found) inp%k_resolved_input%output_file = 'k_resolved'
@@ -368,6 +446,8 @@ subroutine read_input(inp)
         endif 
     endif
 
+    call json%get('calculation.zero_cutoff',inp%zero_cutoff,found)
+    if (.not. found) inp%zero_cutoff = 1000
 
     call inp%def_derived_vars()
     call inp%test()
@@ -379,6 +459,7 @@ subroutine def_derived_vars(self)
 
     real(dp), allocatable :: formula_orders(:)
     integer :: i,n_fors
+    type(quantity_spec_t) :: spec
 
     self%n_projs_inp = self%params%n_projs_inp
     self%n_params = self%params%n_params
@@ -397,46 +478,31 @@ subroutine def_derived_vars(self)
         self%order = formula_orders(1)
     endif
 
-    if (self%linres == 'cisp') then
-        self%n_op1 = self%params%n_projs*3
-    else if (self%linres == 'cond') then
-        self%n_op1 = 3
-    else if (self%linres == 'she') then
-        self%n_op1 = 9
-    endif
-
-    if ( self%order == 1 ) then
-        if (self%linres == 'she') then
-            self%n_X = 27
-        else
-            self%n_X = 9
-        endif
-    else if (self%order == 2 ) then
-        if (self%linres == 'she') then
-            self%n_X = 27*3
-        else
-            self%n_X = 27
-        endif
-    endif
-
+    !All quantity-dependent sizes derive from the quantity registry (the former
+    !n_op1 / n_X if-ladders). spectrum forces order 0; n_X = 3**(base_rank+order).
+    spec = get_quantity_spec(self%linres)
+    if (spec%is_spectrum) self%order = 0
+    self%n_op1 = spec_n_op1(spec, self%params%n_projs)
+    self%n_X   = spec_n_X(spec, self%order)
 
 end subroutine
 
 subroutine test(self,mode)
     class(input_type) :: self
     character(len=:), allocatable, intent(in), optional :: mode
-    
+
     character(len=:), allocatable :: mode2
     integer :: i
+    type(formula_spec_t) :: fs
+    type(quantity_spec_t) :: qs
 
     if (.not. present(mode)) mode2 = 'linres'
 
-    !calc
+    !calc (the set of valid quantities now lives in the quantity registry)
     if ( mode2 == 'linres' ) then
         if ( self%linres == 'None' ) stop 'Calc must be defined.'
-        !if (.not. any((/ 'cond','cisp','she'/) == self%linres)) then
-        if (.not. any( [ character(len=5) ::  'cond','cisp','she' ] == self%linres)) then
-            stop 'calc must be one of cond, cisp, she'
+        if (.not. quantity_is_valid(self%linres)) then
+            stop 'calc must be one of cond, cisp, she, ohe, oree, spectrum'
         endif
     endif
 
@@ -461,35 +527,43 @@ subroutine test(self,mode)
         endif
     endif
 
-    !epsilon and T
-    if (mode2 == 'linres' ) then
-        if ( any (self%params%formulas == 1)) then
-            if ( self%eps == -1._dp ) stop 'Epsilon must be specified if formula 1 is used'
+    !check epsilon, T and omega (required-parameter rules come from the formula registry)
+    do i=1, size(self%params%formulas)
+        if (mode2 == 'linres' ) then
+            fs = get_formula_spec(self%params%formulas(i))
+            if ( fs%needs_eps .and. self%eps == -1._dp ) then
+                stop 'Epsilon must be specified for the chosen formula'
+            endif
+            if ( fs%needs_T .and. self%T == -1._dp ) then
+                stop 'temperature must be specified for the chosen formula'
+            endif
+            if ( fs%needs_omega ) then
+                if ( self%params%n_omegas == 1 ) then
+                    if ( self%params%omegas(1) == 0._dp ) stop 'Omega must be specified for the chosen formula'
+                end if
+            endif
         endif
-        if ( any (self%params%formulas == [3,21,22,23])) then
-            if ( self%T == -1._dp ) stop 'temperature must be specified if formulas 3,21,22,23 are used'
-        endif
-    endif
+    end do
 
-    !projections
+    !projections (only cisp allows projections; rule comes from the quantity registry)
     if (mode2 == 'linres' ) then
-        if ( self%n_projs_inp > 0 .and. ( self%linres == 'cond' .or. &
-                                     self%linres == 'she' .or. & 
-                                     self%linres == 'cond2') ) then
+        qs = get_quantity_spec(self%linres)
+        if ( self%n_projs_inp > 0 .and. (.not. qs%allows_projections) ) then
             stop 'Projections only allowed for cisp.'
         endif
     endif
 
 end subroutine
 
-subroutine init_params(self,formulas,Efs,gammas,projs)
+subroutine init_params(self,formulas,Efs,gammas,projs, omegas)
     class(params_type) :: self
     integer, intent(in) :: formulas(:)
     real(dp), intent(in) :: Efs(:)
     real(dp), intent(in) :: gammas(:)
     integer, intent(in), optional :: projs(:)
+    real(dp), intent(in), optional :: omegas(:)
 
-    integer :: i,j,k,l,m
+    integer :: i,j,k,l,m,p
 
     self%n_gammas = size(gammas)
     self%n_Efs = size(Efs)
@@ -505,6 +579,14 @@ subroutine init_params(self,formulas,Efs,gammas,projs)
         self%projs = projs
     endif
 
+    if (.not. present(omegas) ) then
+        self%n_omegas = 1
+        self%omegas = [0._dp]
+    else
+        self%n_omegas = size(omegas)
+        self%omegas = omegas
+    endif
+
     !allocate(self%gammas(self%n_gammas))
     !allocate(self%Efs(self%n_Efs))
     !allocate(self%formulas(self%n_formulas))
@@ -513,16 +595,18 @@ subroutine init_params(self,formulas,Efs,gammas,projs)
     self%Efs = Efs
     self%formulas = formulas
 
-    self%n_params = self%n_gammas * self%n_Efs * self%n_formulas * self%n_projs
-    allocate(self%params_list(self%n_params,4))
+    self%n_params = self%n_gammas * self%n_Efs * self%n_formulas * self%n_projs * self%n_omegas
+    allocate(self%params_list(self%n_params,5))
 
     l = 0
     do i=1,self%n_formulas
         do j=1,self%n_Efs
             do k=1,self%n_gammas
                 do m=1,self%n_projs
-                    l = l + 1
-                    self%params_list(l,:) = [i,j,k,m]
+                    do p=1,self%n_omegas
+                        l = l + 1
+                        self%params_list(l,:) = [i,j,k,m,p]
+                    enddo
                 end do
             end do
         end do
@@ -535,7 +619,7 @@ end subroutine
 function get(self,l) result(par)
     class(params_type) :: self
     integer, intent(in) :: l
-    integer :: par(4)
+    integer :: par(5)
 
     par = self%params_list(l,:)
 end function
@@ -570,7 +654,7 @@ function get_gamma(self,l) result(var)
     integer :: i 
 
     i = self%params_list(l,3)
-    var = self%projs(i)
+    var = self%gammas(i)
 end function
 
 function get_proj(self,l) result(var)
@@ -584,15 +668,27 @@ function get_proj(self,l) result(var)
     var = self%projs(i)
 end function
 
+function get_omega(self,l) result(var)
+    class(params_type) :: self
+    integer, intent(in) :: l
+    real(dp) :: var
+
+    integer :: i 
+
+    i = self%params_list(l,5)
+    var = self%omegas(i)
+end function
+
 function get_r(self,par) result(l)
     class(params_type) :: self
-    integer, intent(in) :: par(4)
+    integer, intent(in) :: par(5)
     integer :: l
 
-    l = (par(1)-1) * self%n_Efs * self%n_gammas * self%n_projs &
-        + (par(2)-1) * self%n_gammas * self%n_projs &
-        + (par(3)-1) * self%n_projs &
-        + par(4)
+    l = (par(1)-1) * self%n_Efs * self%n_gammas * self%n_projs * self%n_omegas &
+        + (par(2)-1) * self%n_gammas * self%n_projs * self%n_omegas &
+        + (par(3)-1) * self%n_projs * self%n_omegas &
+        + (par(4)-1) * self%n_omegas &
+        + par(5)
 
     if (.not. all( par == self%get(l) ) ) then
         write(*,*) par,l
@@ -627,6 +723,7 @@ subroutine read_projs(projs)
     json = parse_input()
 
     call json%info('model.def_projections',found,var_type,projs%n_atoms)
+    write(*,*)projs%n_atoms
     if (.not. found) stop 'def_projections not found'
 
     call json%get('model.def_projections',projs_p)
@@ -659,13 +756,20 @@ subroutine read_bands_input(band_inp)
 
     json = parse_input()
 
+    call json%get('bands.mode',band_inp%mode,found)
+    if (.not. found) band_inp%mode = 'path'
+
     call json%get('bands.n_kpts',band_inp%n_kpts,found)
-    if (.not. found) stop 'bands.n_kpts input missing'
+    if (.not. found) then
+        if (band_inp%mode /= 'k_resolved') then
+            stop 'bands.n_kpts input missing'
+        endif
+    endif
 
     call json%get('bands.3d',band_inp%plot_3d,found)
     if (.not. found) band_inp%plot_3d = .false.
 
-    if (.not. band_inp%plot_3d) then
+    if (.not. band_inp%plot_3d .and. band_inp%mode /= 'k_resolved') then
         variable_path = 'bands.kpts'
         call json_get_matrix(json,variable_path,band_inp%sym_kpts,is_matrix,trans=.true.)
         if (.not. is_matrix) stop 'bands.kpts missing or format is wrong'
@@ -675,6 +779,7 @@ subroutine read_bands_input(band_inp)
 
     call json%get('bands.print_hamiltonian',band_inp%print_ham,found)
     if (.not. found) band_inp%print_ham = .false.
+
 
 end subroutine
 
@@ -717,26 +822,13 @@ subroutine read_structure(latt_vecs)
     endif
 end subroutine
 
-function get_formula_order(n_for) result(order)
-    integer, intent(in) :: n_for
-    integer :: order
-    
-    if (any(n_for == [1,2,3,11,12])) order = 1
-
-    if (any(n_for == [21,22,23])) order = 2
-
-end function
-
+! get_formula_order now lives in formula_specs (imported above and re-exported
+! implicitly via use). get_tensor_rank delegates to the quantity registry.
 function get_tensor_rank(inp) result(rank)
     type(input_type), intent(in) :: inp
     integer :: rank
 
-    if (inp%linres == 'cisp' .or. inp%linres == 'cond') then
-        rank = 1
-    elseif (inp%linres == 'she') then
-        rank = 2
-    endif
-    rank = rank + inp%order
+    rank = spec_tensor_rank(get_quantity_spec(inp%linres), inp%order)
 end function
 
 end module

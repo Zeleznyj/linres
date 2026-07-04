@@ -28,6 +28,7 @@ type, extends (gen_model) :: tb_model
         procedure :: create_vk
         procedure :: create_vk_dk
         procedure :: def_projs
+        procedure :: get_latt_vecs => get_latt_vecs_tb
 end type
 
 contains
@@ -207,6 +208,7 @@ subroutine create_smat(self,k,smat,atom)
     type(projs_type) :: projs
 
     integer :: i,orb,n_wann
+    logical :: is_total
 
     if ( present(atom) ) then
         projs = self%projs
@@ -217,8 +219,16 @@ subroutine create_smat(self,k,smat,atom)
     allocate(smat(n_wann,n_wann,3))
     smat(:,:,:) = 0._dp
     
-    if ((.not. present(atom)) .or. (atom == 0)) then
-    
+    !Fortran does not guarantee short-circuit .or.; determine the no-projection
+    !case without referencing atom when absent (gfortran segfaults otherwise).
+    if (present(atom)) then
+        is_total = (atom == 0)
+    else
+        is_total = .true.
+    end if
+
+    if (is_total) then
+
         !sigma_x
         do i =1,n_wann/2
             smat(i,n_wann/2+i,1) = 1._dp
@@ -277,6 +287,32 @@ subroutine def_projs(self,projs)
 
     self%projs = projs
     self%projs_defined = .true.
+end subroutine
+
+subroutine get_latt_vecs_tb(self,latt_vecs)
+    !--------------------------------------------------------------------------
+    !Reads the lattice vectors from a POSCAR file
+    !--------------------------------------------------------------------------
+
+    class(tb_model) :: self
+    real(dp) :: latt_vecs(3,3)
+
+    real(dp) :: latt_const
+    integer :: u
+
+    open(newunit=u, file=struct_file, status='old')
+
+    !skips the first line
+    read(u,*) latt_const
+    !reads the lattice vectors
+    read(u,*) latt_vecs(:,1)
+    read(u,*) latt_vecs(:,2)
+    read(u,*) latt_vecs(:,3)
+
+    latt_vecs = latt_vecs * latt_const
+    
+    close(u)
+
 end subroutine
 
 

@@ -1,5 +1,5 @@
 [modes]
-modes = release debug
+modes = release debug fpconsistent release-avx2
 
 [common-variables]
 $opt = -O3
@@ -10,13 +10,23 @@ target = linres.f90
 output = linres.x
 compiler  = intel
 fc = mpiifort
-exclude_dirs = json-fortran
+exclude_dirs = json-fortran compat
 dependon = ./json-fortran/json-fortran.fobis:static-intel((direct))
 
 [release]
 template = template
 cflags = -c -I${MKLROOT}/include/intel64/lp64 -I${MKLROOT}/include $opt
 libs =  ${MKLROOT}/lib/intel64/libmkl_blas95_lp64.a ${MKLROOT}/lib/intel64/libmkl_lapack95_lp64.a -Wl,--start-group ${MKLROOT}/lib/intel64/libmkl_intel_lp64.a ${MKLROOT}/lib/intel64/libmkl_core.a ${MKLROOT}/lib/intel64/libmkl_sequential.a ${MKLROOT}/lib/intel64/libmkl_core.a -Wl,--end-group -lpthread -lm -ldl $opt
+
+[release-avx2]
+template = template
+cflags = -c -I${MKLROOT}/include/intel64/lp64 -I${MKLROOT}/include $opt -march=core-avx2
+libs =  ${MKLROOT}/lib/intel64/libmkl_blas95_lp64.a ${MKLROOT}/lib/intel64/libmkl_lapack95_lp64.a -Wl,--start-group ${MKLROOT}/lib/intel64/libmkl_intel_lp64.a ${MKLROOT}/lib/intel64/libmkl_core.a ${MKLROOT}/lib/intel64/libmkl_sequential.a ${MKLROOT}/lib/intel64/libmkl_core.a -Wl,--end-group -lpthread -lm -ldl $opt -march=core-avx2
+
+[fpconsistent]
+template = template
+cflags = -c -I${MKLROOT}/include/intel64/lp64 -I${MKLROOT}/include $opt -fp-model consistent
+libs =  ${MKLROOT}/lib/intel64/libmkl_blas95_lp64.a ${MKLROOT}/lib/intel64/libmkl_lapack95_lp64.a -Wl,--start-group ${MKLROOT}/lib/intel64/libmkl_intel_lp64.a ${MKLROOT}/lib/intel64/libmkl_core.a ${MKLROOT}/lib/intel64/libmkl_sequential.a ${MKLROOT}/lib/intel64/libmkl_core.a -Wl,--end-group -lpthread -lm -ldl $opt -fp-model consistent
 
 [debug]
 template = template

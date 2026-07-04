@@ -8,7 +8,7 @@ use constants
 use input
 use blas95
 use json_module
-use funcs, only: test_projs,rotate_spin_matrix
+use funcs, only: test_projs,rotate_spin_matrix,convert_spherical_to_cubic,check_angl_mom_algebra
 
 implicit none
 type, extends (gen_model) :: fplo_model
@@ -16,6 +16,7 @@ type, extends (gen_model) :: fplo_model
     integer :: n_Hrs
     integer :: n_wann
     integer :: num_orb
+    integer :: nspin
     integer :: half
     integer, allocatable :: half_leno(:)
     real(dp), allocatable :: rhos(:,:)
@@ -29,6 +30,7 @@ type, extends (gen_model) :: fplo_model
     logical :: projs_defined
     real(dp) :: q_axis(3)
     real(dp) :: latt_vecs(3,3)
+    integer, allocatable :: main_quants(:),azimuth_quants(:), mag_quants(:),spin_quants(:)
     
     contains
         procedure :: init
@@ -39,6 +41,7 @@ type, extends (gen_model) :: fplo_model
         procedure :: create_vk_dk
         procedure :: fourrier_trans
         procedure :: get_latt_vecs => get_latt_vecs_fplo
+        procedure :: create_lmat => create_lmat_fplo
 end type
 
 contains
@@ -61,20 +64,22 @@ subroutine init(self)
     class(fplo_model) :: self
     
     integer :: j,a,i
-    integer :: u,n,m
+    integer :: u,n,m,l
     real(dp) :: r(3)
     real(dp) :: val(2)
     real(dp) :: latt_vecs(3,3)
     integer :: startpoint 
     integer :: x
     integer :: l_orb
-    character(50) :: detect
-    character(50) :: detective
+    character(256) :: detect
+    character(256) :: detective
     type(json_file) :: json
     character(len=:), allocatable :: ham_filename
     logical :: found,found2
     real(dp) :: rot_angle_t
     real(dp), allocatable :: q_axis_t(:)
+    integer :: current_spin
+    character(256) :: line
 
     json = parse_input()
     call json%get('model.fplo.hamiltonian_file',ham_filename,found)
@@ -96,40 +101,131 @@ subroutine init(self)
     endif
 
     open(newunit=u, file=ham_filename, status='old')
-   
-    do i=1, 3
-       read(u,*) 
+    ! Read hamdata
+    ! Lattice vectors
+    do
+        read(u,'(a)') detect
+        if (detect=='lattice_vectors:') then
+            do i=1, 3
+                read(u,*) latt_vecs(:,i)
+                self%latt_vecs(:,i)=latt_vecs(:,i)*bohr
+            end do
+            exit
+        end if
     end do
-    do i=1, 3
-        read(u,*) latt_vecs(:,i)
-        self%latt_vecs(:,i)=latt_vecs(:,i)*bohr
+    ! Num of Wannier basis
+    do
+        read(u,'(a)') detect
+        if (detect=='nwan:') then    
+            read(u,*) self%n_wann
+            exit
+        end if
     end do
-    do i=1, 9
-        read(u,*)
+    ! Num of spin
+    do
+        read(u,'(a)') detect
+        if (detect=='nspin:') then
+            read(u,*) self%nspin
+            exit
+        end if
     end do
-    read(u,*) self%n_wann
-    do i=1, 4+self%n_wann
-        read(u,*)
+    self%n_wann=self%nspin*self%n_wann
+
+    ! Orbital quantization number
+    allocate(self%main_quants(self%n_wann))
+    allocate(self%azimuth_quants(self%n_wann))
+    allocate(self%mag_quants(self%n_wann))
+    allocate(self%spin_quants(self%n_wann))
+    do
+        read(u,'(a)') detect
+        if (detect=='wannames:') then
+            do i=1, self%n_wann/self%nspin
+                read(u,'(a)') line
+                ! write(*,*) line 
+                ! Get orbital charactor from line, ex. Pt1 6s+0up
+                j=index(line," ")+1
+                read(line(j:j),*) n
+                select case(line(j+1:j+1))
+                    case('s')
+                        l=0
+                    case('p')
+                        l=1
+                    case('d')
+                        l=2
+                    case('f')
+                        l=3
+                    case default
+                        stop 'wrong orbital charactor'
+                end select
+                read(line(j+2:j+3),*) m
+                if (self%nspin==1) then
+                    self%main_quants(i)=n
+                    self%azimuth_quants(i)=l
+                    self%mag_quants(i) = m
+                    select case(line(j+4:j+4))
+                        case('u')
+                            self%spin_quants(i)=1
+                        case('d')
+                            self%spin_quants(i)=-1
+                        case default
+                            self%spin_quants(i)=0
+                    end select
+                else
+                    self%main_quants(2*i-1)=n
+                    self%main_quants(2*i)=n
+                    self%azimuth_quants(2*i-1)=l
+                    self%azimuth_quants(2*i)=l
+                    self%mag_quants(2*i)=m
+                    self%mag_quants(2*i-1)=m
+                    self%spin_quants(2*i-1)=1
+                    self%spin_quants(2*i)=-1
+                end if
+            end do
+            exit
+        end if
     end do
 
-    do i=1, self%n_wann
-        read(u,*) 
-    end do
-    rewind u
-    
-    self%num_orb=self%n_wann**2
+    ! do i=1, self%n_wann
+    !     write (*,*) self%main_quants(i),self%azimuth_quants(i),self%mag_quants(i),self%spin_quants(i)
+    ! end do
+
+    ! num_orb: number of combinations of orbitals
+    if (self%nspin == 1) then
+        self%num_orb = self%n_wann**2
+    else
+        self%num_orb = self%n_wann**2 / 2
+    endif
 
     allocate(self%len_orb(self%num_orb))
     self%len_orb(:)=0_dp
     self%n_orb = self%n_wann
 
-    startpoint = 2 * self%n_wann + 22
+    ! if (self%nspin == 1) then
+    !     startpoint = 2 * self%n_wann + 22
+    ! else
+    !     startpoint = 2 * self%n_wann/2 + 22
+    ! endif
+
+    rewind u
+    ! Find start point for Tij
+    startpoint = 0
+    do
+        read(u,'(a)') detect
+        if (detect == 'Tij, Hij:') then
+            startpoint=startpoint
+            exit
+        endif
+        startpoint=startpoint+1
+    enddo
+
+    rewind u
     do i=1, startpoint
         read(u,*)
     end do
 
 ! We calculate here the number of values for each orbital combination
     x = 0
+    current_spin = 1
     do 
         read(u,*) detect
         if (detect == 'Tij') then
@@ -139,7 +235,17 @@ subroutine init(self)
         if (detect == 'end') then
                 self%len_orb(x) = l_orb
                 l_orb = l_orb - 1
-                if ((detect==detective) .and. (detective=='end')) exit
+                if ((detect==detective) .and. (detective=='end')) then
+                    if (self%nspin == 1) then
+                        exit
+                    else
+                        if (current_spin == 1) then
+                            current_spin = 2
+                        else
+                            exit
+                        endif
+                    endif
+                endif
         endif
         detective = detect
         l_orb = l_orb + 1
@@ -151,7 +257,11 @@ subroutine init(self)
     do i=1, startpoint
         read(u,*)
     end do
-    self%half = self%n_wann*(self%n_wann + 1)/2
+    if (self%nspin == 1) then
+        self%half = self%n_wann*(self%n_wann + 1)/2
+    else
+        self%half = (self%n_wann/2) * ((self%n_wann/2) + 1)
+    endif
     allocate(self%orbs(2,self%half))
     allocate(self%half_leno(self%half))
 
@@ -175,7 +285,15 @@ subroutine init(self)
         endif
         read(u,*)
         read(u,*)
+        if (self%nspin == 2) then
+            if (i == self%num_orb / 2) then
+                read(u,*)
+                read(u,*)
+                read(u,*)
+            endif
+        endif
     end do
+
     rewind u
     
     allocate(self%rhos(3,self%n_Hrs))
@@ -191,6 +309,7 @@ subroutine init(self)
 ! Save the data for the upper part
     x = 0
     a = 0
+    current_spin = 1
     do i=1, self%num_orb
         read(u,*) n,m
         if (n<m) then
@@ -199,8 +318,18 @@ subroutine init(self)
             end do
         else  
             a = a + 1       
-            self%orbs(1,a) = n
-            self%orbs(2,a) = m
+            if (self%nspin == 1) then
+                self%orbs(1,a) = n
+                self%orbs(2,a) = m
+            else
+                if (current_spin == 1) then
+                    self%orbs(1,a) = 2*n-1
+                    self%orbs(2,a) = 2*m-1
+                else
+                    self%orbs(1,a) = 2*n
+                    self%orbs(2,a) = 2*m
+                endif
+            endif
             do j=1, self%len_orb(i)
                 x = x + 1
                 read(u,*) r(:), val(:)
@@ -212,7 +341,26 @@ subroutine init(self)
         endif
         read(u,*)
         read(u,*)
+        if (self%nspin == 2) then
+            if (i == self%num_orb / 2) then 
+                read(u,*)
+                read(u,*)
+                read(u,*)
+                current_spin = 2
+            endif
+        endif
     end do
+
+    !x = 26
+    !write(*,*) self%orbs(1,x)
+    !write(*,*) self%orbs(2,x)
+    !write(*,*) self%half_leno(x)
+    !a = 0
+    !do i=1,26-1
+    !    a = a + self%half_leno(i)
+    !end do
+    !write(*,*) self%rhos(:,a+1:a+self%half_leno(x))
+    !write(*,*) self%Hr(a+1:a+self%half_leno(x))
 
     close(u)
 end subroutine
@@ -228,7 +376,7 @@ subroutine fourrier_trans(self,k,R_vec,K_mat)
     real(dp) :: r(3)
 
     if (allocated(self%exp_tot)) then
-        if (norm2(self%exp_tot_k-k) > norm2(self%exp_tot_k+k)*1e-13) then
+        if (norm2(self%exp_tot_k - k) > norm2(self%exp_tot_k + k)*1e-13) then
             calculate_exp = .true.
         else
             calculate_exp = .false.
@@ -359,7 +507,7 @@ subroutine create_smat(self,k,smat,atom)
     !   smat: all three components of the Hamiltonian
     !--------------------------------------------------------------------------
     class(fplo_model) :: self
-    real(dp), intent(in) :: k(3) 
+    real(dp), intent(in) :: k(3)
     complex(dp), allocatable, intent(out) :: smat(:,:,:)
     integer, optional, intent(in) :: atom
 
@@ -367,10 +515,14 @@ subroutine create_smat(self,k,smat,atom)
 
     integer :: i,orb,n_wann,atom_index
     real(dp) :: eul_angle(2)
-    real(dp) :: new_z(3)
+    real(dp) :: new_z(3),tmp(3)
     logical :: rotate
 
-    if ((.not. present(atom)) .or. (atom == 0)) then
+    !Fortran does not guarantee short-circuit .or.; guard present(atom) before
+    !referencing atom (absent-optional dereference -> segfault under gfortran).
+    if (.not. present(atom)) then
+        atom_index = 0
+    else if (atom == 0) then
         atom_index = 0
     else
         atom_index = atom
@@ -429,11 +581,15 @@ subroutine create_smat(self,k,smat,atom)
         eul_angle(1)=atan2(self%q_axis(2),self%q_axis(1))
         new_z = [ -sin(eul_angle(2)), 0.0_dp, cos(eul_angle(2)) ]
         if (atom_index == 0) then
-            call rotate_spin_matrix(smat,[0.0_dp,1.0_dp,0.0_dp],-eul_angle(2))
-            call rotate_spin_matrix(smat,[0.0_dp,0.0_dp,1.0_dp],-eul_angle(1))
+            tmp=[0.0_dp,1.0_dp,0.0_dp]
+            call rotate_spin_matrix(smat,tmp,-eul_angle(2))
+            tmp=[0.0_dp,0.0_dp,1.0_dp]
+            call rotate_spin_matrix(smat,tmp,-eul_angle(1))
         else
-            call rotate_spin_matrix(smat,[0.0_dp,1.0_dp,0.0_dp],-eul_angle(2),self%projs,atom_index)
-            call rotate_spin_matrix(smat,[0.0_dp,0.0_dp,1.0_dp],-eul_angle(1),self%projs,atom_index)
+            tmp=[0.0_dp,1.0_dp,0.0_dp]
+            call rotate_spin_matrix(smat,tmp,-eul_angle(2),self%projs,atom_index)
+            tmp=[0.0_dp,0.0_dp,1.0_dp]
+            call rotate_spin_matrix(smat,tmp,-eul_angle(1),self%projs,atom_index)
         endif
     endif
 
@@ -450,6 +606,121 @@ subroutine def_projs(self,projs)
         stop 'Projs need to always include both spin-up and spin-down orbitals: &
             the projections must be pairs of orb,orb+1.'
     endif
+end subroutine
+
+subroutine create_lmat_fplo(self,k,lmat,atom)
+    !--------------------------------------------------------------------------
+    !Defines the matrix of the orbital-operator
+    !
+    !Notes: 
+    !   Assumes that.
+    !   dimensionless.
+    !   FPLO uses cubic-harmonics basis for orbitals.
+    !
+    !Args:
+    !   n_wann: magnitude of the Hamiltonian
+    !   atom(optional): number of atom on which the orbital-operator is projected
+    !       if atom is not present, no projection is done
+    !   projs(optional): must be present if atom is present. defines how the 
+    !       wannier orbitals are localized, which defines how the projections are
+    !       done. This is outputed by read_projs (Unimplemented)
+    !
+    !Returns:
+    !   lmat: all three components of the Hamiltonian
+    !--------------------------------------------------------------------------
+    class(fplo_model) :: self
+    real(dp), intent(in) :: k(3)
+    complex(dp), allocatable, intent(out) :: lmat(:,:,:)
+    integer, optional, intent(in) :: atom
+
+    type(projs_type) :: projs
+
+    integer :: i,j,orb,n_wann,atom_index
+    real(dp) :: eul_angle(2)
+    real(dp) :: new_z(3)
+    real(dp) :: lplus,lminus,l,m
+    logical :: rotate
+
+    complex(dp), allocatable :: temp(:,:)
+    complex(dp) val
+
+    !Fortran does not guarantee short-circuit .or.; guard present(atom) before
+    !referencing atom (absent-optional dereference -> segfault under gfortran).
+    if (.not. present(atom)) then
+        atom_index = 0
+    else if (atom == 0) then
+        atom_index = 0
+    else
+        atom_index = atom
+    end if
+
+    if (atom_index /= 0) then
+        if (.not. self%projs_defined) then
+            stop 'projs must be defined to use projections'
+        end if
+        projs = self%projs
+    end if
+
+    n_wann = self%n_orb
+
+    allocate(lmat(n_wann,n_wann,3))
+    lmat(:,:,:) = 0._dp
+    
+    ! Define the orbital operator on the spherical harmonic basis
+    do i=1,n_wann
+        l=self%azimuth_quants(i)
+        m=self%mag_quants(i)
+        !  l_z
+        lmat(i,i,3) = m
+        !  l_x, l_y
+        if (i <= n_wann-2) then
+            lplus = sqrt(l*(l+1._dp)-m*(m+1._dp))
+            ! lmat(i,i+2,1) = lplus*0.5_dp
+            ! lmat(i,i+2,2) = lplus*(0._dp,-1._dp)*0.5_dp
+            lmat(i+2,i,1) = lplus*0.5_dp
+            lmat(i+2,i,2) = lplus*(0._dp,-1._dp)*0.5_dp
+        end if 
+        if (i >2) then
+            l=self%azimuth_quants(i)
+            m=self%mag_quants(i)
+            lminus = sqrt(l*(l+1._dp)-m*(m-1._dp))
+            ! lmat(i,i-2,1) = lminus*0.5_dp
+            ! lmat(i,i-2,2) = lminus*(0._dp,1._dp)*0.5_dp
+            lmat(i-2,i,1) = lminus*0.5_dp
+            lmat(i-2,i,2) = lminus*(0._dp,1._dp)*0.5_dp
+        end if
+    end do
+
+    ! >>>>>>>>> For debugging >>>>>>
+    ! call Check_OAM_Argebra(lmat,n_wann)
+    ! <<<<<<<<<<<<<<<<<<<<<<<<<<<<<<
+
+    ! Convert the spherical harmonic basis to the cubic harmonics basis
+    call convert_spherical_to_cubic(lmat,self%azimuth_quants)
+
+    ! Although spin matrices should be rotated 
+    ! as spins are defined in rotational frame in FPLO,
+    ! the orbital matrices should not be rotated
+    ! because they are defined in the lab. frame {x,y,z}.
+    ! rotate = .true.
+    ! if (rotate) then
+        !rotate the orbital matrices
+        !in FPLO the quantization axis is always rotated to 001
+        !The way this is done is according to the source code of FPLO:
+        !First: rotate along z axis by eul_angle(1)
+        !Second: rotate along new y axis by eul_angle(2)
+        !The euler angles are defined below
+        ! eul_angle(2)=acos(min(max(-1.0_dp,self%q_axis(3)),1.0_dp))
+        ! eul_angle(1)=atan2(self%q_axis(2),self%q_axis(1))
+        ! if (atom_index == 0) then
+        !     call rotate_orbital_matrix(lmat,-eul_angle(2),-eul_angle(1),self%azimuth_quants)
+        ! else
+        !     call rotate_orbital_matrix(lmat,-eul_angle(2),-eul_angle(1),self%azimuth_quants,projs,atom)
+        ! endif
+        ! call rotate_matrix_vector(lmat,eul_angle(2),eul_angle(1))
+    ! endif
+    ! call check_angl_mom_algebra(lmat,n_wann)
+    ! stop 'debug'
 end subroutine
 
 subroutine create_vk_dk(self,k,vk_dk)
