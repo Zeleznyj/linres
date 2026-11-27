@@ -1,0 +1,59 @@
+{
+ "calculation": {
+  "calc": "she",
+  "nk": 30,
+  "gammas": [
+   0.01,
+   0.1
+  ],
+  "fermi": [
+   -0.5,
+   0.0,
+   0.5
+  ],
+  "formulas": [
+   11,
+   12
+  ],
+  "epsilon": 0.01
+ },
+ "model": {
+  "model_type": "openmx",
+  "openmx": {
+   "hop_file": "Pt5.CWF.Hop",
+   "f_type": 2,
+   "guiding": "AO",
+   "fermi": -4.650988541146608,
+   "positions": [
+    [
+     0.0,
+     0.0,
+     0.0
+    ]
+   ],
+   "positions_unit": "frac"
+  },
+  "def_projections": [
+   [
+    1,
+    2,
+    3,
+    4,
+    5,
+    6,
+    7,
+    8,
+    9,
+    10,
+    11,
+    12,
+    13,
+    14,
+    15,
+    16,
+    17,
+    18
+   ]
+  ]
+ }
+}
