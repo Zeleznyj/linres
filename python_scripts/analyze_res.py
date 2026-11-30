@@ -85,6 +85,13 @@ def read_new(content=None,dire='.',fil='linres_out',empty_projs=False):
                                     if p == 'Projection':
                                         popped.append(i)
                                 params.pop('Projection')
+                        if 'Omega' in params:
+                            if len(params['Omega']) == 1:
+                                if not False in [f < 100 for f in params['Formula']]:
+                                    for i,p in enumerate(params):
+                                        if p == 'Omega':
+                                            popped.append(i)
+                                    params.pop('Omega')
                         n_params = len(params)
                         param_lens = [len(params[param]) for param in params]
                         param_lens += [3]*rank
