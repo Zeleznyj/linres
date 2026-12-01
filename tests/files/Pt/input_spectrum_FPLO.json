@@ -1,0 +1,17 @@
+{
+  "calculation": {
+    "calc": "spectrum", 
+    "mode":"k_resolved",
+    "nk": 10, 
+    "gammas": 1, 
+    "fermi": 0.0, 
+    "formulas": [2]
+  }, 
+  "model": {
+    "model_type": "fplo", 
+    "fplo": {
+      "quantization_axis": [ 0, 0, 1 ],
+      "hamiltonian_file": "+hamdata"
+    }
+  }
+}

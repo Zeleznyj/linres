@@ -10,6 +10,7 @@ use input, only: input_type, write_input, read_projs, get_tensor_rank, projs_typ
 use eval_k, only: response_k
 use k_integrate, only: cross_product,integrate_sum_1uc_para,integrate_sum_1uc_boundaries
 use generic_model, only: gen_model
+use quantity_specs, only: quantity_unit_factor, quantity_output_label, get_quantity_spec, quantity_spec_t
 implicit none
 
 contains
@@ -25,62 +26,7 @@ function get_unit_conversion_factor(inp,model) result(f)
     call model%get_latt_vecs(latt_vecs)
     vol = dot_product(latt_vecs(:,1),cross_product(latt_vecs(:,2),latt_vecs(:,3)))
 
-    f = 1.0_dp
-    !------------- UNITS ---------------
-
-    !this is missing in the integral, it's a prefactor because we are actually calculating a sum
-    !over k-points
-    f = f / (2*pi)**3 
-    !Since the integral returns result per unit cell volume, which is in angstrom we need to convert to m
-    f = f / 1e-30
-
-    if (inp%order == 1) then
-        !convert to units of [A/vol]*m/V, where vol is the volume of unit cell
-        !That is units of the observable A per unit cell volume per electric field
-        f = f * 1e-10_dp / eV
-    elseif (inp%order == 2) then
-        !convert to units of [A]/m/V**2 == [A/vol] * m**2/V**2
-        !That is units of the observable A per unit cell volume per electric field squared
-        f = f * 1e-20_dp / eV**2
-    endif
-
-    !add correct prefactors for the units of the observable A
-    !also other unit conversions specific to each calculation
-    if (inp%linres == 'cisp') then
-        !We want spin in a unit cell per electric field
-        !So we need to multiply by vol to get spin per unit cell volume and divide by 2
-        !since the spin matrix within the code is just the pauli matrix
-        !the unit cell volume is in angstrom so this has to be converted to m
-        f = f * vol * 1e-30_dp / 2 
-        !X = X * vol * 1e-10_dp / 2  / eV
-    elseif (inp%linres == 'cond') then
-        !convert to units 1/Omega/cm
-        !in the calculation A is just velocity operator so we need to add factor -e
-        !v is in the units of A/s so we need to convert to m/s too
-        f = f  * (-eele) * 1e-10_dp
-        if (inp%order == 1) then
-            !This would have the units of 1/Ohm/m, but we want 1/Ohm/cm so we need in the end:
-            f = f / 1e2_dp
-            !X = X  * (-eele)  * 1e-8_dp / eV / 1e-16_dp
-        !for inp%order == 2 we don't have to do anything as the units are already what we want: 1/Ohm/V
-        endif
-            
-    elseif (inp%linres == 'she' ) then
-        !Convert the velocity from Ang/s to m/s and add factor of 2 because of spin
-        f = f  * 1e-10_dp / 2
-        !This gives the result in h/Ohm/m, but we want hbar/e/Ohm/cm
-        !so we need to mulitply by e and convert m to cm
-        !We want the result in the units of hbar/e / cm / Omega
-        if (inp%order == 1) then
-            f = f * eele / 1e2_dp
-        else if (inp%order == 2) then
-            f = f * eele
-        endif
-        !X = X * 10**8 /2 / (2*pi)**3
-    !elseif (inp%linres == 'cond2') then
-        !just need to include the 2pi^3 factor which is missing in the integral
-        !X = X 
-    endif
+    f = quantity_unit_factor(inp%linres, inp%order, vol)
 
 end function
 
@@ -91,7 +37,7 @@ subroutine calculate_response(inp,model)
     type(input_type), intent(in) :: inp 
     class(gen_model), allocatable, intent(in) :: model
 
-    integer :: i,j,l,m,n,o,q,r,s,l2,par(5)
+    integer :: i,j,l,m,n,o,q,r,s,l2,par(5),tmp_par(5)
     real(dp), allocatable :: X(:,:), X_t(:,:)
     real(dp), allocatable :: Xtot(:,:), Xtot_t(:,:)
     real(dp) :: t1,t2,t3,t4
@@ -105,9 +51,10 @@ subroutine calculate_response(inp,model)
     type(projs_type) :: projs
     integer, allocatable :: atoms(:)
     real(dp), allocatable :: Xlinres(:,:)
-    real(dp), allocatable :: Xcond2(:,:,:)
     integer :: X_rank
     real(dp), allocatable :: X2(:,:),X3(:,:,:),X4(:,:,:,:)
+    real(dp) :: tmp_out(3)
+    type(quantity_spec_t) :: qs
 
     times = 0_dp
 
@@ -165,6 +112,7 @@ subroutine calculate_response(inp,model)
     
     f = get_unit_conversion_factor(inp,model)
     X = X * f
+    qs = get_quantity_spec(inp%linres)
 
     call mpi_reduce(X,Xtot,inp%n_X*inp%n_params,mpi_double_precision,mpi_sum,0,mpi_comm_world,ierr)
 
@@ -190,21 +138,8 @@ subroutine calculate_response(inp,model)
         write(*,*) 'evaluating all the linear response formulas for all gammas took:', times(5,2)-times(5,1), 's'
         write(*,*) 'response_k total:', times(6,2)-times(6,1), 's'
         write(*,*) 
-        if (inp%order == 1) then
-            if (inp%linres == 'cisp') then
-                write(*,*) 'CISP in units of hbar*m/V'
-            elseif (inp%linres == 'cond') then
-                write(*,*) 'Conductivity in units of 1/(Ohm*cm)'
-            elseif (inp%linres == 'she' .or. inp%linres == 'she2') then
-                write(*,*) 'SHE in units of hbar/e/Omega/cm'
-            endif
-        elseif (inp%order == 2) then
-            if (inp%linres == 'cond') then
-                write(*,*) 'Second-order conductivity in units of 1/(Omega*V)'
-            endif
-            if (inp%linres == 'she') then
-                write(*,*) 'Second-order spin conductivity in units of hbar/e/(Omega*V)'
-            endif
+        if (len_trim(quantity_output_label(inp%linres, inp%order)) > 0) then
+            write(*,*) trim(quantity_output_label(inp%linres, inp%order))
         endif
 
         
@@ -231,13 +166,15 @@ subroutine calculate_response(inp,model)
                                 write(*,*)
                                 write(*,*) 'Omega:', inp%params%omegas(s)
                             endif
-                            l2 = inp%params%get_r([m,q,l,n,s])
-                            if (inp%linres == 'cond' .or. inp%linres == 'cisp') then
+                            tmp_par=[m,q,l,n,s]
+                            l2 = inp%params%get_r(tmp_par)
+                            if (qs%base_rank == 1) then
                                 if (inp%order == 1) then
                                     X2 = reshape(Xtot(:,l2),[3,3])
                                     do i =1,3
                                         !write(*,*) (Xlinres((n-1)*3+i,j),j=1,3)
-                                        write(*,*) X2(i,:)
+                                        tmp_out= X2(i,:)
+                                        write(*,*) tmp_out
                                     end do
                                 elseif (inp%order == 2) then
                                     X3 = reshape(Xtot(:,l2),[3,3,3])
@@ -249,13 +186,14 @@ subroutine calculate_response(inp,model)
                                         enddo
                                     end do
                                 endif
-                            else if (inp%linres == 'she') then
+                            else if (qs%base_rank == 2) then
                                 if (inp%order == 1) then
                                     X3 = reshape(Xtot(:,l2),[3,3,3])
                                     do i=1,3
                                         write(*,*) 'spin_component', i
                                         do j=1,3
-                                            write(*,*) X3(i,j,:)
+                                            tmp_out= X3(i,j,:)
+                                            write(*,*) tmp_out
                                         end do
                                         write(*,*)
                                     end do

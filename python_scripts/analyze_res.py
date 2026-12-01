@@ -56,6 +56,9 @@ def read_new(content=None,dire='.',fil='linres_out',empty_projs=False):
         with open(dire + '/' + fil) as f:
             lines = f.readlines()
 
+    if 'finished' not in lines[-1]:
+        raise Exception('Linres calculation is failed.')
+
     params = OrderedDict()
     start = False
     start_pranges = False

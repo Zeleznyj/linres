@@ -1,0 +1,102 @@
+SHELL = /bin/sh
+#--------------------------------------------------------------------------
+# Local gfortran build (no Intel/MKL required).
+#
+# Uses:
+#   - mpif90 (GNU) for the `use mpi` modules
+#   - reference system BLAS/LAPACK (-lblas -llapack)
+#   - the compat/gfortran/{blas95,lapack95}.f90 shims that emulate the MKL
+#     blas95/lapack95 generic interfaces actually used by this code
+#   - json-fortran built locally with gfortran
+#
+# Build json-fortran first (one-off):
+#   cd json-fortran && mkdir -p build_gfortran && cd build_gfortran && \
+#   gfortran -cpp -O2 -ffree-line-length-none -I../src -J. \
+#     -c ../src/json_kinds.F90 ../src/json_parameters.F90 \
+#        ../src/json_string_utilities.F90 ../src/json_value_module.F90 \
+#        ../src/json_file_module.F90 ../src/json_module.F90 && \
+#   ar rcs libjsonfortran.a *.o
+#
+# Then:  make -f makefile.gfortran            # release (-O2, reproducible)
+#        make -f makefile.gfortran DEBUG=1    # -g -fcheck=all -fbacktrace
+#--------------------------------------------------------------------------
+
+f90comp = mpif90
+
+jf_dir  = json-fortran/build_gfortran
+
+# -O2 (NOT -O3 -ffast-math) so floating-point results are reproducible for
+# the before/after refactor comparison.
+DEBUG ?= 0
+ifeq ($(DEBUG),1)
+    # NOTE: do NOT add -ffpe-trap here — reference LAPACK (zheevr) trips
+    # 'invalid' internally (false positives) and would break eigen-based tests.
+    opt = -g -O0 -fcheck=all -fbacktrace -Wall -Wextra -fimplicit-none
+else
+    opt = -O2
+endif
+
+common = -ffree-line-length-none -cpp
+compile = $(common) -I$(jf_dir)
+link = $(jf_dir)/libjsonfortran.a -llapack -lblas
+
+# compat shims must precede any module that does `use blas95`/`use lapack95`
+shim_objects = blas95.o lapack95.o
+
+# core object order (compat shims first, then original dependency order)
+# NOTE: the original makefile's object list is incomplete (the real build uses
+# FoBiS auto-discovery); response/bands/k_resolved are needed to link linres.x.
+objects = constants.o $(shim_objects) quantity_specs.o formula_specs.o \
+          eval_k_helpers.o input.o funcs.o response_kernels.o k_integrate.o \
+          generic_model.o wann_model.o tb_model.o fplo_model.o \
+          Rashba_model.o quantity_ops.o eval_k.o response.o bands.o k_resolved.o
+
+all: linres.x
+
+linres.x: $(objects) linres.o
+	$(f90comp) -o linres.x $(objects) linres.o $(opt) $(link)
+
+bands.x: $(objects) bands.o
+	$(f90comp) -o bands.x $(objects) bands.o $(opt) $(link)
+
+mag_moms.x: $(objects) mag_moms.o
+	$(f90comp) -o mag_moms.x $(objects) mag_moms.o $(opt) $(link)
+
+# compat shims live under compat/gfortran/
+blas95.o: compat/gfortran/blas95.f90
+	$(f90comp) -c $< $(compile) $(opt)
+
+lapack95.o: compat/gfortran/lapack95.f90
+	$(f90comp) -c $< $(compile) $(opt)
+
+# k_resolved stub: the real k_resolved.f90 needs Intel-MPI mpi_f08 file types.
+k_resolved.o: compat/gfortran/k_resolved.f90
+	$(f90comp) -c $< $(compile) $(opt)
+
+%.o: %.f90
+	$(f90comp) -c $< $(compile) $(opt)
+
+#--------------------------------------------------------------------------
+# Unit tests (tests/unit/). `make -f makefile.gfortran test` builds and runs
+# them; use DEBUG=1 for bounds-checked runs. Each driver links the full core
+# plus the shared test support objects (assertion harness + mock model).
+#--------------------------------------------------------------------------
+test_support = tests/unit/test_utils.o tests/unit/mock_model.o
+UNIT_TESTS = test_specs test_params test_funcs test_linalg test_kernels test_operator_build
+
+tests/unit/%.o: tests/unit/%.f90
+	$(f90comp) -c $< -o $@ $(compile) $(opt) -I.
+
+test_%.x: $(objects) $(test_support) tests/unit/test_%.o
+	$(f90comp) -o $@ $(objects) $(test_support) tests/unit/test_$*.o $(opt) $(link)
+
+.PHONY: tests-build test
+tests-build: $(addsuffix .x,$(UNIT_TESTS))
+
+test: tests-build
+	@fail=0; for t in $(UNIT_TESTS); do echo "--- $$t ---"; ./$$t.x || fail=1; done; \
+	 if [ $$fail -eq 0 ]; then echo "ALL UNIT TESTS PASSED"; else echo "SOME UNIT TESTS FAILED"; exit 1; fi
+
+.PHONY: clean all
+clean:
+	rm -f *.o *.mod *.x tests/unit/*.o

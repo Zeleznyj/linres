@@ -35,7 +35,7 @@ subroutine calculate_k_resolved_para(inp,model)
     real(dp) :: rec_vecs(3,3)
     real(dp) :: vol
     real(dp), allocatable :: X(:,:),X_all3(:,:,:),X_all2(:,:,:,:),X3_local(:,:,:)
-    real(dp), allocatable :: X_bands2(:,:,:),X_bands3_local(:,:)
+    real(dp), allocatable :: X_bands2(:,:,:),X_bands3_local(:,:), tmp(:,:,:)
     complex(dp), allocatable :: Hk(:,:)
     real(dp), allocatable :: w(:)
     real(dp) :: f
@@ -192,8 +192,12 @@ subroutine calculate_k_resolved_para(inp,model)
             X3_local = X3_local * f
 
             offset = (ls-1)*inp%n_X*inp%n_params
-            call MPI_File_write_at_all(fh,offset,reshape(X3_local,[inp%n_params,inp%n_X,n_k_local], &
-                order=[3,2,1]),n_k_local*inp%n_X*inp%n_params,mpi_double_precision,statuss,ierr)
+            allocate(tmp(inp%n_params,inp%n_X,n_k_local))
+            tmp = reshape(X3_local,[inp%n_params,inp%n_X,n_k_local],order=[3,2,1])
+            call MPI_File_write_at_all(fh,offset,tmp,n_k_local*inp%n_X*inp%n_params,mpi_double_precision,statuss,ierr)
+
+            ! call MPI_File_write_at_all(fh,offset,reshape(X3_local,[inp%n_params,inp%n_X,n_k_local], &
+            !     order=[3,2,1]),n_k_local*inp%n_X*inp%n_params,mpi_double_precision,statuss,ierr)
 
         elseif ( inp%mode == 'bands' ) then
 

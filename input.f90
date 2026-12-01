@@ -1,6 +1,8 @@
 module input
 use constants
 use json_module
+use quantity_specs
+use formula_specs, only: get_formula_order, get_formula_spec, formula_spec_t
 use iso_fortran_env, only: stdin => input_unit
 
 implicit none
@@ -113,6 +115,10 @@ type input_type
     integer :: n_X
     integer :: order
     integer :: rank
+
+    ! Angles of the global axis in radian
+    real(dp) :: xaxis(3),yaxis(3),zaxis(3)
+    logical :: rotate
 
     contains
         procedure :: def_derived_vars 
@@ -227,6 +233,7 @@ subroutine read_input(inp)
     integer :: n_omegas
     real(dp) :: omega_min,omega_max,omg
     real(dp), allocatable :: omegas(:)
+    real(dp), allocatable :: zaxis(:),xaxis(:),yaxis(:)
 
     json = parse_input()
 
@@ -355,7 +362,8 @@ subroutine read_input(inp)
         allocate(omegas(1))
         omegas(1) = 0._dp
     endif
-    
+
+    !read the formulas    
     call json%get('calculation.formulas',f1,found)
     if (found) then
         allocate(formulas(1))
@@ -368,6 +376,7 @@ subroutine read_input(inp)
         endif
     endif
 
+    !read the projections
     call json%get('calculation.projections',atoms,found)
     if (found) then
         inp%n_projs_inp = size(atoms)
@@ -375,6 +384,30 @@ subroutine read_input(inp)
         inp%n_projs_inp = 0
     endif
 
+    !read global axis
+    call json%get('calculation.axis.z',zaxis,found)
+    if (found) then
+        inp%rotate = .true.
+        if (size(zaxis) /= 3) stop 'calculation.axis.z must be a 3D vector'
+        call json%get('calculation.axis.x',xaxis,found)
+        if (found) then
+            if (size(xaxis) /= 3) stop 'calculation.axis.x must be a 3D vector'
+            if (abs(dot_product(zaxis,xaxis)) > 1e-12) stop 'calculation.axis.z and calculation.axis.x must be orthogonal'
+        else
+            stop 'calculation.axis.x must be specified if calculation.axis.z is specified'
+        endif
+        inp%zaxis = zaxis(1:3)
+        inp%zaxis = inp%zaxis / sqrt(dot_product(zaxis,zaxis))
+        inp%xaxis = xaxis(1:3)
+        inp%xaxis = inp%xaxis / sqrt(dot_product(xaxis,xaxis))
+    else
+        inp%rotate = .false.
+        inp%zaxis = [0._dp,0._dp,1._dp]
+        inp%xaxis = [1._dp,0._dp,0._dp]
+    endif
+    inp%yaxis(1) = inp%zaxis(2) * inp%xaxis(3) - inp%zaxis(3) * inp%xaxis(2)
+    inp%yaxis(2) = inp%zaxis(3) * inp%xaxis(1) - inp%zaxis(1) * inp%xaxis(3)
+    inp%yaxis(3) = inp%zaxis(1) * inp%xaxis(2) - inp%zaxis(2) * inp%xaxis(1)
 
     call json%get('calculation.epsilon',inp%eps,found)
     if (.not. found) inp%eps = -1._dp
@@ -426,6 +459,7 @@ subroutine def_derived_vars(self)
 
     real(dp), allocatable :: formula_orders(:)
     integer :: i,n_fors
+    type(quantity_spec_t) :: spec
 
     self%n_projs_inp = self%params%n_projs_inp
     self%n_params = self%params%n_params
@@ -444,46 +478,31 @@ subroutine def_derived_vars(self)
         self%order = formula_orders(1)
     endif
 
-    if (self%linres == 'cisp') then
-        self%n_op1 = self%params%n_projs*3
-    else if (self%linres == 'cond') then
-        self%n_op1 = 3
-    else if (self%linres == 'she') then
-        self%n_op1 = 9
-    endif
-
-    if ( self%order == 1 ) then
-        if (self%linres == 'she') then
-            self%n_X = 27
-        else
-            self%n_X = 9
-        endif
-    else if (self%order == 2 ) then
-        if (self%linres == 'she') then
-            self%n_X = 27*3
-        else
-            self%n_X = 27
-        endif
-    endif
-
+    !All quantity-dependent sizes derive from the quantity registry (the former
+    !n_op1 / n_X if-ladders). spectrum forces order 0; n_X = 3**(base_rank+order).
+    spec = get_quantity_spec(self%linres)
+    if (spec%is_spectrum) self%order = 0
+    self%n_op1 = spec_n_op1(spec, self%params%n_projs)
+    self%n_X   = spec_n_X(spec, self%order)
 
 end subroutine
 
 subroutine test(self,mode)
     class(input_type) :: self
     character(len=:), allocatable, intent(in), optional :: mode
-    
+
     character(len=:), allocatable :: mode2
     integer :: i
+    type(formula_spec_t) :: fs
+    type(quantity_spec_t) :: qs
 
     if (.not. present(mode)) mode2 = 'linres'
 
-    !calc
+    !calc (the set of valid quantities now lives in the quantity registry)
     if ( mode2 == 'linres' ) then
         if ( self%linres == 'None' ) stop 'Calc must be defined.'
-        !if (.not. any((/ 'cond','cisp','she'/) == self%linres)) then
-        if (.not. any( [ character(len=5) ::  'cond','cisp','she' ] == self%linres)) then
-            stop 'calc must be one of cond, cisp, she'
+        if (.not. quantity_is_valid(self%linres)) then
+            stop 'calc must be one of cond, cisp, she, ohe, oree, spectrum'
         endif
     endif
 
@@ -508,30 +527,28 @@ subroutine test(self,mode)
         endif
     endif
 
-    !epsilon and T
-    if (mode2 == 'linres' ) then
-        if ( any (self%params%formulas == 1)) then
-            if ( self%eps == -1._dp ) stop 'Epsilon must be specified if formula 1 is used'
+    !check epsilon, T and omega (required-parameter rules come from the formula registry)
+    do i=1, size(self%params%formulas)
+        if (mode2 == 'linres' ) then
+            fs = get_formula_spec(self%params%formulas(i))
+            if ( fs%needs_eps .and. self%eps == -1._dp ) then
+                stop 'Epsilon must be specified for the chosen formula'
+            endif
+            if ( fs%needs_T .and. self%T == -1._dp ) then
+                stop 'temperature must be specified for the chosen formula'
+            endif
+            if ( fs%needs_omega ) then
+                if ( self%params%n_omegas == 1 ) then
+                    if ( self%params%omegas(1) == 0._dp ) stop 'Omega must be specified for the chosen formula'
+                end if
+            endif
         endif
-        if ( any (self%params%formulas == [3,21,22,23])) then
-            if ( self%T == -1._dp ) stop 'temperature must be specified if formulas 3,21,22,23 are used'
-        endif
-    endif
+    end do
 
-    !omega
+    !projections (only cisp allows projections; rule comes from the quantity registry)
     if (mode2 == 'linres' ) then
-        if ( any (self%params%formulas == [101,102])) then
-            if ( self%params%n_omegas == 1 ) then
-                if ( self%params%omegas(1) == 0._dp ) stop 'Omega must be specified if formulas 101 and 102 are used'
-            end if
-        endif
-    endif
-
-    !projections
-    if (mode2 == 'linres' ) then
-        if ( self%n_projs_inp > 0 .and. ( self%linres == 'cond' .or. &
-                                     self%linres == 'she' .or. & 
-                                     self%linres == 'cond2') ) then
+        qs = get_quantity_spec(self%linres)
+        if ( self%n_projs_inp > 0 .and. (.not. qs%allows_projections) ) then
             stop 'Projections only allowed for cisp.'
         endif
     endif
@@ -706,6 +723,7 @@ subroutine read_projs(projs)
     json = parse_input()
 
     call json%info('model.def_projections',found,var_type,projs%n_atoms)
+    write(*,*)projs%n_atoms
     if (.not. found) stop 'def_projections not found'
 
     call json%get('model.def_projections',projs_p)
@@ -804,26 +822,13 @@ subroutine read_structure(latt_vecs)
     endif
 end subroutine
 
-function get_formula_order(n_for) result(order)
-    integer, intent(in) :: n_for
-    integer :: order
-    
-    if (any(n_for == [1,2,3,11,12,101,102])) order = 1
-
-    if (any(n_for == [21,22,23])) order = 2
-
-end function
-
+! get_formula_order now lives in formula_specs (imported above and re-exported
+! implicitly via use). get_tensor_rank delegates to the quantity registry.
 function get_tensor_rank(inp) result(rank)
     type(input_type), intent(in) :: inp
     integer :: rank
 
-    if (inp%linres == 'cisp' .or. inp%linres == 'cond') then
-        rank = 1
-    elseif (inp%linres == 'she') then
-        rank = 2
-    endif
-    rank = rank + inp%order
+    rank = spec_tensor_rank(get_quantity_spec(inp%linres), inp%order)
 end function
 
 end module
