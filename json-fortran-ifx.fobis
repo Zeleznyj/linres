@@ -1,0 +1,19 @@
+# Builds the json-fortran submodule with ifx (Intel oneAPI 2025+).
+# The submodule's own json-fortran.fobis only offers ifort ("intel") modes.
+[modes]
+modes = static-ifx
+
+[static-ifx]
+compiler        = intel_nextgen
+fc              = ifx
+cflags          = -c -O2
+cflags_heritage = True
+src             = ./json-fortran/src/
+build_dir       = ./json-fortran/lib_ifx/
+mod_dir         = ./mod/
+obj_dir         = ./obj/
+exclude_dirs    = ./json-fortran/src/tests
+mklib           = static
+target          = json_module.F90
+output          = libjsonfortran.a
+colors          = True

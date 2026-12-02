@@ -1,0 +1,30 @@
+ Linres 0.5.0     
+ Parsed input
+ *****************************
+ Version: 0.5.0     
+{
+  "calculation": {
+    "calc": "spectrum",
+    "mode": "k_resolved",
+    "nk": 10,
+    "gammas": 1,
+    "fermi": 0.0E+0,
+    "formulas": [
+      2
+    ]
+  },
+  "model": {
+    "model_type": "fplo",
+    "fplo": {
+      "quantization_axis": [
+        0,
+        0,
+        1
+      ],
+      "hamiltonian_file": "+hamdata"
+    }
+  }
+}
+ *****************************
+ 
+ Linres finished

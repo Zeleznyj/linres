@@ -40,8 +40,8 @@ subroutine calculate_k_resolved_para(inp,model)
     real(dp), allocatable :: w(:)
     real(dp) :: f
     integer :: rank,ierr,ntasks
-    type(MPI_File) :: fh
-    type(MPI_Status) :: statuss
+    integer :: fh
+    integer :: statuss(MPI_STATUS_SIZE)
     integer (kind = MPI_OFFSET_KIND) :: offset,error
     
 

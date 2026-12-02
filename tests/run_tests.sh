@@ -24,6 +24,7 @@ cd $testdir
 
 mkdir -p $outdir/GaAs
 mkdir -p $outdir/NiMnSb
+mkdir -p $outdir/Pt
 
 cd files
 
@@ -65,5 +66,21 @@ if [ $calc = "all" ] || [ $calc = "NiMnSb" ]; then
     mv k_resolved_3d.out ../../$outdir/NiMnSb/k_resolved_3d_out.out
     mv k_resolved_3d.spec ../../$outdir/NiMnSb/k_resolved_3d_out.spec
 
-    
+    cd ..
+fi
+
+if [ $calc = "all" ] || [ $calc = "Pt" ]; then
+    echo "running Pt tests"
+    cd Pt
+
+    # reference outputs are in out_ref_0.4.30/Pt (no reference for the
+    # _manual and spectrum runs; they only check that the calculation runs)
+    for name in SHE_FPLO SHE_Wannier90 OHE_FPLO OHE_Wannier90 OHE_Wannier90_manual spectrum_FPLO; do
+        $mpicommand $linres -i input_$name.json > ../../$outdir/Pt/linres_$name.out
+    done
+    # the spectrum calculation writes its result to k_resolved.out/.spec
+    mv k_resolved.out ../../$outdir/Pt/spectrum_FPLO_k_resolved.out
+    mv k_resolved.spec ../../$outdir/Pt/spectrum_FPLO_k_resolved.spec
+
+    cd ..
 fi
