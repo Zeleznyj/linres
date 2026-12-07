@@ -1,4 +1,4 @@
-See the `wiki <https://bitbucket.org/zeleznyj/wannier-linear-response/wiki/Home>`_ for description of the code.
+See the `wiki <https://github.com/Zeleznyj/linres/wiki>`_ for description of the code.
 
 Models (``model.model_type`` in the json input):
 
