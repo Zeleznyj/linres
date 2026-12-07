@@ -1,0 +1,177 @@
+ Linres 0.4.25    
+ Parsed input
+ *****************************
+ Version: 0.4.25    
+{
+  "calculation": {
+    "calc": "cond",
+    "nk": 30,
+    "gammas": [
+      0.10000000000000001E+0
+    ],
+    "fermi": [
+      0.0E+0
+    ],
+    "formulas": [
+      1,
+      2,
+      11
+    ],
+    "epsilon": 0.1E-1
+  },
+  "model": {
+    "model_type": "openmx",
+    "openmx": {
+      "hop_file": "Pt5.CWF.Hop",
+      "f_type": 2,
+      "guiding": "AO",
+      "fermi": -0.46509885411466083E+1,
+      "positions": [
+        [
+          0.0E+0,
+          0.0E+0,
+          0.0E+0
+        ]
+      ],
+      "positions_unit": "frac"
+    },
+    "def_projections": [
+      [
+        1,
+        2,
+        3,
+        4,
+        5,
+        6,
+        7,
+        8,
+        9,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18
+      ]
+    ]
+  }
+}
+ *****************************
+ 
+ OpenMX CWF model
+   hop_file:  Pt5.CWF.Hop
+   atoms:                1
+   CWFs:                18
+   CWFs/atom:           18
+   R-box:                5           5           5
+   f_type:               2
+   guiding:   AO
+   E_F shift:   -4.65098854114661       eV
+   lattice vectors (Ang):
+        0.00000000    1.96200000    1.96200000
+        1.96200000    0.00000000    1.96200000
+        1.96200000    1.96200000    0.00000000
+   atomic positions (Ang):
+        1    0.00000000    0.00000000    0.00000000
+ communication ok
+ total number of k-points       27000
+ number of processes           2
+ reading input took  1.716427505016327E-004 s
+ calculation took   2.06381988897920      s
+ time per 1 process and 1000 k points  1.528755473317923E-004
+ 
+ Detailed timings:
+ constructing the velocity operator took:  0.716888427734375      s
+ constructing Hk took:  0.128265380859375      s
+ diagonalizing the Hamiltonian took:  0.958557128906250      s
+ constructing the spin-operator (for all projections) took:
+  0.000000000000000E+000 s
+ matrix elements of velocity took:  0.109527587890625      s
+ matrix elements of spin(for all projections) took:  0.000000000000000E+000 s
+ evaluating all the linear response formulas for all gammas took:
+  0.127868652343750      s
+ response_k total:   2.05700683593750      s
+ 
+ Conductivity in units of 1/(Ohm*cm)
+ *****************************
+ Gamma:   0.100000000000000     
+ Formula:            1
+   58437.7154837391       -2795.60812581921       -2795.61501639523     
+  -2795.60812581921        58437.7154768099       -2795.61497204067     
+  -2795.61501639523       -2795.61497204067        58437.7171252710     
+ 
+ Formula:            2
+   45955.1121684846       -1651.20866050700       -1651.20928830722     
+  -1651.20866050700        45955.1121705609       -1651.20928231687     
+  -1651.20928830723       -1651.20928231687        45955.1115916047     
+ 
+ Formula:           11
+  9.123005677993384E-014  8.202398272189726E-007  2.004987745618876E-007
+ -8.202399173569158E-007 -1.823968311934485E-013 -1.038242053568123E-006
+ -2.004987372631670E-007  1.038241660963731E-006 -2.718448923619915E-013
+ 
+ 
+ *****************************
+ Input parameters
+ Calculation:cond
+ Order:           1
+ Model:openmx
+ nk:          30          30          30
+ gamma:  0.100000000000000     
+ Ef:  0.000000000000000E+000
+ Formulas:           1           2          11
+ Omegas:  0.000000000000000E+000
+ Epsilon:  1.000000000000000E-002
+ Temperature:  -1.00000000000000     
+ 
+ *****************************
+ Unformatted output:
+ rank: 
+           2
+ Parameter ranges:
+ Formula: 
+           1
+           2
+          11
+ Gamma: 
+  0.100000000000000     
+ Fermi: 
+  0.000000000000000E+000
+ Projection: 
+           0
+ Omega: 
+  0.000000000000000E+000
+ Param:            1           1           1           1           1
+   58437.7154837391     
+  -2795.60812581921     
+  -2795.61501639523     
+  -2795.60812581921     
+   58437.7154768099     
+  -2795.61497204067     
+  -2795.61501639523     
+  -2795.61497204067     
+   58437.7171252710     
+ Param:            2           1           1           1           1
+   45955.1121684846     
+  -1651.20866050700     
+  -1651.20928830723     
+  -1651.20866050700     
+   45955.1121705609     
+  -1651.20928231687     
+  -1651.20928830722     
+  -1651.20928231687     
+   45955.1115916047     
+ Param:            3           1           1           1           1
+  9.123005677993384E-014
+ -8.202399173569158E-007
+ -2.004987372631670E-007
+  8.202398272189726E-007
+ -1.823968311934485E-013
+  1.038241660963731E-006
+  2.004987745618876E-007
+ -1.038242053568123E-006
+ -2.718448923619915E-013
+ Linres finished

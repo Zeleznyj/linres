@@ -9,6 +9,7 @@ use generic_model
 use wann_model_mod
 use tb_model_mod
 use fplo_model_mod
+use openmx_model_mod
 
 implicit none
 
@@ -30,7 +31,6 @@ call mpi_init(ierr)
 call mpi_comm_rank(mpi_comm_world,rank,ierr)
 
 call read_input(inp)
-call read_structure(latt_vecs)
 
 if (inp%model == 'wann') then
     allocate(wann_model::model)
@@ -38,10 +38,13 @@ else if (inp%model == 'tb') then
     allocate(tb_model::model)
 else if (inp%model == 'fplo') then
     allocate(fplo_model::model)
+else if (inp%model == 'openmx') then
+    allocate(openmx_model::model)
 end if
 
 call model%init()
 n_wann = model%n_orb
+call model%get_latt_vecs(latt_vecs)
 
 if ( inp%n_projs > 0) then
     call read_projs(projs)

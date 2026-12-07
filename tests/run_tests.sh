@@ -11,7 +11,7 @@ testdir=.
 outdir=./test_run
 
 #mpicommand="mpirun -bind-to core"
-mpicommand="mpirun -n 14"
+mpicommand="mpirun -n ${NPROC:-14}"
 #----------------------------------------
 
 if [ $# -eq 0 ]; then
@@ -25,6 +25,7 @@ cd $testdir
 mkdir -p $outdir/GaAs
 mkdir -p $outdir/NiMnSb
 mkdir -p $outdir/Pt
+mkdir -p $outdir/Pt_omx
 
 cd files
 
@@ -81,6 +82,20 @@ if [ $calc = "all" ] || [ $calc = "Pt" ]; then
     # the spectrum calculation writes its result to k_resolved.out/.spec
     mv k_resolved.out ../../$outdir/Pt/spectrum_FPLO_k_resolved.out
     mv k_resolved.spec ../../$outdir/Pt/spectrum_FPLO_k_resolved.spec
+
+    cd ..
+fi
+
+if [ $calc = "all" ] || [ $calc = "Pt_omx" ]; then
+    # OpenMX CWF model (openmx_model.f90), Pt fcc NC+SOC, truncated 5x5x5 R-box
+    # references: out_ref_openmx/Pt_omx
+    echo "running Pt_omx tests"
+    cd Pt_omx
+
+    $mpicommand $linres -i input_she.json > ../../$outdir/Pt_omx/she_out
+    $mpicommand $linres -i input_cond.json > ../../$outdir/Pt_omx/cond_out
+    $mpicommand $linres -i input_cisp.json > ../../$outdir/Pt_omx/cisp_out
+    $mpicommand $linres -i input_cond_omega.json > ../../$outdir/Pt_omx/cond_omega_out
 
     cd ..
 fi

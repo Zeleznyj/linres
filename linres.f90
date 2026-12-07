@@ -14,6 +14,7 @@ use wann_model_mod
 use tb_model_mod
 use Rashba_model_mod
 use fplo_model_mod
+use openmx_model_mod
 implicit none
 
 type(input_type) :: inp
@@ -49,6 +50,8 @@ else if (inp%model == 'Rashba') then
     allocate(Rashba_model::model)
 elseif (inp%model == 'fplo') then
     allocate(fplo_model::model)
+elseif (inp%model == 'openmx') then
+    allocate(openmx_model::model)
 else
     stop 'wrong model type in input'
 endif
