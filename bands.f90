@@ -57,15 +57,15 @@ subroutine calculate_bands(inp,bands_inp,model)
         do i=1,nk
             kf = klist(:,i)
             k = kf(1) * rec_vecs(:,1) + kf(2) * rec_vecs(:,2) + kf(3) * rec_vecs(:,3)
-            call model%create_Hk(k,Hk)
             if ( bands_inp%print_Ham ) then
+                call model%create_Hk(k,Hk)
                 write(u,*) ''
                 do n=1,n_wann
                     write(u,'(12(F8.5))') Hk(n,:)
                 end do
             end if
 
-            call eigen(Hk,w)
+            call model%diagonalize(k,w,Hk)
             do n=1,n_wann
                 write(u,*) i, dists(i), k, w(n)
             end do
@@ -86,8 +86,7 @@ subroutine calculate_bands(inp,bands_inp,model)
             k(:) = kf(1) * rec_vecs(:,1) + kf(2) * rec_vecs(:,2) + &
                 kf(3) * rec_vecs(:,3)
 
-            call model%create_Hk(k,Hk)
-            call eigen(Hk,w)
+            call model%diagonalize(k,w,Hk)
 
             do n=1,n_wann
                 write(u,*) kf(1),kf(2),w(n)

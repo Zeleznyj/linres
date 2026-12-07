@@ -21,6 +21,7 @@ class(response_quantity), allocatable :: quant
 real(dp) :: k(3)
 complex(dp), allocatable :: Hk(:,:), vk(:,:,:), vk_ele(:,:,:), op1_ele(:,:,:)
 real(dp), allocatable :: w(:)
+complex(dp) :: op3(2,2,3)
 integer :: i, j, idx
 
 call init_tests('quantity_ops build_op1 (mock model)')
@@ -29,13 +30,14 @@ allocate(mock_model :: model)
 call model%init()
 k = [0.1_dp, 0.2_dp, 0.3_dp]
 
-! H(k) -> eigenvectors (in Hk), velocity matrix elements (as response_k does)
-call model%create_Hk(k, Hk)
-call eigen(Hk, w)
-call model%create_vk(k, vk)
+! eigenvectors, velocity matrix elements (as response_k does)
+call model%diagonalize(k, w, Hk)
 allocate(vk_ele(2,2,3))
+call model%velocity_ele(k, w, Hk, vk_ele)
+call model%create_vk(k, vk)
 do i = 1, 3
-    call mat_ele(vk(:,:,i), Hk, vk_ele(:,:,i))
+    call mat_ele(vk(:,:,i), Hk, op3(:,:,i))
+    call assert_close_arr_c(vk_ele(:,:,i), op3(:,:,i), 'default velocity_ele == mat_ele(create_vk)')
 end do
 
 inp%rotate = .false.
@@ -45,7 +47,7 @@ inp%linres = 'cond'
 quant = make_quantity(inp)
 call assert_eq_int(quant%n_op12, 3, 'cond n_op12 = 3')
 allocate(op1_ele(2,2,3))
-call quant%build_op1(model, inp, k, Hk, vk, vk_ele, op1_ele)
+call quant%build_op1(model, inp, k, Hk, w, vk_ele, op1_ele)
 call assert_close_c(op1_ele(1,2,1), vk_ele(1,2,1), 'cond op1 == vk_ele (comp x)', rtol=1.0e-13_dp)
 call assert_close_c(op1_ele(2,1,3), vk_ele(2,1,3), 'cond op1 == vk_ele (comp z)', rtol=1.0e-13_dp)
 deallocate(op1_ele)
@@ -55,7 +57,7 @@ inp%linres = 'she'
 quant = make_quantity(inp)
 call assert_eq_int(quant%n_op12, 9, 'she n_op12 = 9')
 allocate(op1_ele(2,2,9))
-call quant%build_op1(model, inp, k, Hk, vk, vk_ele, op1_ele)
+call quant%build_op1(model, inp, k, Hk, w, vk_ele, op1_ele)
 do i = 1, 3
     do j = 1, 3
         idx = 3*(j-1)+i
@@ -75,7 +77,7 @@ deallocate(op1_ele)
 inp%linres = 'ohe'
 quant = make_quantity(inp)
 allocate(op1_ele(2,2,9))
-call quant%build_op1(model, inp, k, Hk, vk, vk_ele, op1_ele)
+call quant%build_op1(model, inp, k, Hk, w, vk_ele, op1_ele)
 call assert_close_c(op1_ele(1,1,1), (1.0_dp,0.0_dp), 'ohe (i=j=1) block = I', atol=1.0e-12_dp)
 call assert_close_c(op1_ele(1,1,2), (0.0_dp,0.0_dp), 'ohe (i=2,j=1) block = 0', atol=1.0e-12_dp)
 deallocate(op1_ele)
@@ -85,7 +87,7 @@ inp%linres = 'cisp'
 call inp%params%init([1], [0.0_dp], [0.1_dp], projs=[1,2])
 quant = make_quantity(inp)
 allocate(op1_ele(2,2,6))
-call quant%build_op1(model, inp, k, Hk, vk, vk_ele, op1_ele)
+call quant%build_op1(model, inp, k, Hk, w, vk_ele, op1_ele)
 do i = 1, 3
     ! mock smat = sigma = vk, so each projection block equals vk_ele
     call assert_close_c(op1_ele(1,2,i),     vk_ele(1,2,i), 'cisp projection 1 block == vk_ele', rtol=1.0e-12_dp)

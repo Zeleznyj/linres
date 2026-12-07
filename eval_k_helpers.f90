@@ -13,6 +13,11 @@ use constants
 implicit none
 private
 public :: eigen, mat_ele, tic, toc
+public :: geneigen, mat_ele_orb, sqrt_overlap, hartree_omx
+
+!Hartree in eV as defined in OpenMX (openmx_common.h); the penalty and
+!decoupling thresholds of geneigen are defined in Hartree, as in OpenMX
+real(dp), parameter :: hartree_omx = 27.2113845_dp
 
 contains
 
@@ -72,6 +77,227 @@ subroutine mat_ele(mat,evecs,ele)
     call zgemm('N','N',n_wann,n_wann,n_wann,(1.D0,0.D0),mat(:,:),n_wann,evecs(:,:),n_wann,(0.D0,0.D0),mat2(:,:),n_wann)
     call zgemm('C','N',n_wann,n_wann,n_wann,(1.D0,0.D0),evecs(:,:),n_wann,mat2(:,:),n_wann,(0.D0,0.D0),ele(:,:),n_wann)
 
+end subroutine
+
+subroutine geneigen(H,S_orb,s_cut,method,w,C,n_penalized,n_decoupled,decoupled,s_min,U,s,fallback)
+    !--------------------------------------------------------------------------
+    !Generalized eigenproblem H C = S C E for a spinor Hamiltonian in a
+    !non-orthogonal basis with a spin-independent overlap S = S_orb (x) 1_spin.
+    !
+    !The spinor basis is ordered [all n orbitals up, all n orbitals down], so
+    !S = diag(S_orb, S_orb).
+    !
+    !method 'canonical' (OpenMX's scheme, Band_DFT_NonCol_Optical.c):
+    !   1. S_orb = U diag(s) U^dagger
+    !   2. T = U diag(s^-1/2) (for both spin blocks)
+    !   3. H' = T^dagger H T
+    !   4. penalty: for s_i < s_cut, H'_ii += (s_i/s_cut)^-2 - 1 Hartree (both spin
+    !      copies); if then H'_ii > 1e3 Hartree (spin-up copy), rows and columns
+    !      of both spin copies are set to zero and H'_ii = 1e4 Hartree (the
+    !      direction is decoupled)
+    !   5. H' Z = Z E, C = T Z
+    !   6. the columns of C of decoupled states (the eigenvectors Z that are unit
+    !      vectors on a decoupled index) are set to zero; E is kept.
+    !method 'cholesky': S = L L^dagger, H' = L^-1 H L^-dagger, C = L^-dagger Z.
+    !   No penalty. If the Cholesky factorization fails, the canonical method is
+    !   used for this call (fallback = .true.).
+    !
+    !Args:
+    !   H: (2n,2n) Hermitian Hamiltonian, eV (not modified)
+    !   S_orb: (n,n) Hermitian orbital overlap (not modified)
+    !   s_cut: overlap eigenvalue threshold (dimensionless)
+    !   method: 'canonical' or 'cholesky'
+    !
+    !Returns:
+    !   w: eigenvalues (2n), ascending; decoupled states at 1e4 Hartree
+    !   C: eigenvectors as columns (2n,2n), C^dagger S C = 1 apart from the zero
+    !      columns of decoupled states
+    !   n_penalized: number of overlap eigenvalues below s_cut (canonical)
+    !   n_decoupled: number of decoupled overlap directions (each gives two
+    !       decoupled spinor states)
+    !   decoupled: (optional) .true. for the decoupled states (columns of C)
+    !   s_min: (optional) smallest eigenvalue of S_orb
+    !   U, s: (optional) eigenvectors and eigenvalues of S_orb
+    !   fallback: (optional) .true. if cholesky failed and canonical was used
+    !--------------------------------------------------------------------------
+    complex(dp), intent(in) :: H(:,:)
+    complex(dp), intent(in) :: S_orb(:,:)
+    real(dp), intent(in) :: s_cut
+    character(*), intent(in) :: method
+    real(dp), allocatable, intent(out) :: w(:)
+    complex(dp), allocatable, intent(out) :: C(:,:)
+    integer, intent(out) :: n_penalized, n_decoupled
+    logical, allocatable, intent(out), optional :: decoupled(:)
+    real(dp), intent(out), optional :: s_min
+    complex(dp), allocatable, intent(out), optional :: U(:,:)
+    real(dp), allocatable, intent(out), optional :: s(:)
+    logical, intent(out), optional :: fallback
+
+    integer :: n, n2, i, j, info, idx, sp
+    complex(dp), allocatable :: Uv(:,:), Sc(:,:), T1(:,:), Hp(:,:), Z(:,:), tmp(:,:), B(:,:)
+    real(dp), allocatable :: sv(:)
+    logical, allocatable :: dec_dir(:), dec_state(:)
+    logical :: use_canonical, need_seig
+    real(dp) :: pen
+
+    n = size(S_orb,1)
+    n2 = 2*n
+    if (size(H,1) /= n2 .or. size(H,2) /= n2) stop 'geneigen: H must be (2n,2n) for S_orb (n,n)'
+    n_penalized = 0
+    n_decoupled = 0
+    if (present(fallback)) fallback = .false.
+    allocate(dec_dir(n), dec_state(n2))
+    dec_dir = .false.
+    dec_state = .false.
+
+    use_canonical = (method == 'canonical')
+    if (.not. use_canonical .and. method /= 'cholesky') stop 'geneigen: method must be canonical or cholesky'
+    need_seig = use_canonical .or. present(s_min) .or. present(U) .or. present(s)
+
+    if (need_seig) then
+        allocate(Sc(n,n), Uv(n,n), sv(n))
+        Sc = S_orb
+        call heevr(Sc,sv,z=Uv,uplo='L')
+        if (present(s_min)) s_min = sv(1)
+        if (present(U)) U = Uv
+        if (present(s)) s = sv
+    endif
+
+    allocate(C(n2,n2))
+
+    if (.not. use_canonical) then
+        !Cholesky of the orbital overlap, block-diagonal factor of the spinor S
+        allocate(B(n2,n2))
+        B = (0._dp,0._dp)
+        B(1:n,1:n) = S_orb
+        call zpotrf('L',n,B,n2,info)
+        if (info /= 0) then
+            use_canonical = .true.
+            if (present(fallback)) fallback = .true.
+            if (.not. allocated(sv)) then
+                allocate(Sc(n,n), Uv(n,n), sv(n))
+                Sc = S_orb
+                call heevr(Sc,sv,z=Uv,uplo='L')
+                if (present(s_min)) s_min = sv(1)
+                if (present(U)) U = Uv
+                if (present(s)) s = sv
+            endif
+        else
+            do j=1,n
+                B(1:j-1,j) = (0._dp,0._dp)
+            end do
+            B(n+1:n2,n+1:n2) = B(1:n,1:n)
+            allocate(Hp(n2,n2), Z(n2,n2), w(n2))
+            Hp = H
+            call zhegst(1,'L',n2,Hp,n2,B,n2,info)
+            if (info /= 0) stop 'geneigen: zhegst failed'
+            call heevr(Hp,w,z=Z,uplo='L')
+            C = Z
+            call ztrsm('L','L','C','N',n2,n2,(1._dp,0._dp),B,n2,C,n2)
+        endif
+    endif
+
+    if (use_canonical) then
+        allocate(T1(n,n), Hp(n2,n2), Z(n2,n2), tmp(n,n))
+        if (.not. allocated(w)) allocate(w(n2))
+        do i=1,n
+            T1(:,i) = Uv(:,i) / sqrt(max(abs(sv(i)),tiny(1._dp)))
+        end do
+        !H' = T^dagger H T, block by block
+        do sp=0,1
+            do j=0,1
+                call zgemm('N','N',n,n,n,(1._dp,0._dp),H(sp*n+1,j*n+1),n2,T1,n,(0._dp,0._dp),tmp,n)
+                call zgemm('C','N',n,n,n,(1._dp,0._dp),T1,n,tmp,n,(0._dp,0._dp),Hp(sp*n+1,j*n+1),n2)
+            end do
+        end do
+        !penalty for ill-conditioned directions, as in OpenMX
+        do i=1,n
+            if (sv(i) < s_cut) then
+                n_penalized = n_penalized + 1
+                pen = ((sv(i)/s_cut)**(-2) - 1._dp) * hartree_omx
+                Hp(i,i) = Hp(i,i) + pen
+                Hp(i+n,i+n) = Hp(i+n,i+n) + pen
+            endif
+            if (dble(Hp(i,i)) > 1.0e3_dp*hartree_omx) then
+                n_decoupled = n_decoupled + 1
+                dec_dir(i) = .true.
+                do idx=i,i+n,n
+                    Hp(idx,:) = (0._dp,0._dp)
+                    Hp(:,idx) = (0._dp,0._dp)
+                    Hp(idx,idx) = cmplx(1.0e4_dp*hartree_omx,0._dp,dp)
+                end do
+            endif
+        end do
+        call heevr(Hp,w,z=Z,uplo='L')
+        !C = T Z (block-diagonal T)
+        call zgemm('N','N',n,n2,n,(1._dp,0._dp),T1,n,Z(1,1),n2,(0._dp,0._dp),C(1,1),n2)
+        call zgemm('N','N',n,n2,n,(1._dp,0._dp),T1,n,Z(n+1,1),n2,(0._dp,0._dp),C(n+1,1),n2)
+        !zero the eigenvectors of decoupled states
+        do i=1,n
+            if (.not. dec_dir(i)) cycle
+            do idx=i,i+n,n
+                j = maxloc(abs(Z(idx,:)),1)
+                dec_state(j) = .true.
+                C(:,j) = (0._dp,0._dp)
+            end do
+        end do
+    endif
+
+    if (present(decoupled)) decoupled = dec_state
+
+end subroutine
+
+subroutine mat_ele_orb(M,evecs,ele)
+    !--------------------------------------------------------------------------
+    !Matrix elements of a spin-diagonal operator M (x) 1_spin in the eigenbasis,
+    !for the spinor ordering [all n orbitals up, all n orbitals down]:
+    !   ele = C_up^dagger M C_up + C_dn^dagger M C_dn,
+    !with C_up = evecs(1:n,:), C_dn = evecs(n+1:2n,:). Equal to
+    !mat_ele(M (x) 1, evecs) without building the 2n x 2n matrix.
+    !
+    !Args:
+    !   M: (n,n) orbital matrix
+    !   evecs: (2n,m) eigenvectors as columns
+    !Returns:
+    !   ele: (m,m)
+    !--------------------------------------------------------------------------
+    complex(dp), intent(in) :: M(:,:)
+    complex(dp), intent(in) :: evecs(:,:)
+    complex(dp), intent(out) :: ele(:,:)
+
+    integer :: n, n2, ncol
+    complex(dp), allocatable :: tmp(:,:)
+
+    n = size(M,1)
+    n2 = size(evecs,1)
+    ncol = size(evecs,2)
+    if (n2 /= 2*n) stop 'mat_ele_orb: evecs must have 2*size(M,1) rows'
+    allocate(tmp(n,ncol))
+    call zgemm('N','N',n,ncol,n,(1._dp,0._dp),M,n,evecs(1,1),n2,(0._dp,0._dp),tmp,n)
+    call zgemm('C','N',ncol,ncol,n,(1._dp,0._dp),evecs(1,1),n2,tmp,n,(0._dp,0._dp),ele,ncol)
+    call zgemm('N','N',n,ncol,n,(1._dp,0._dp),M,n,evecs(n+1,1),n2,(0._dp,0._dp),tmp,n)
+    call zgemm('C','N',ncol,ncol,n,(1._dp,0._dp),evecs(n+1,1),n2,tmp,n,(1._dp,0._dp),ele,ncol)
+end subroutine
+
+subroutine sqrt_overlap(U,s,Shalf)
+    !--------------------------------------------------------------------------
+    !S^(1/2) = U diag(sqrt(s)) U^dagger from the eigendecomposition of a
+    !Hermitian positive semi-definite S. Negative eigenvalues (numerical noise
+    !of nearly linearly dependent bases) are set to zero.
+    !--------------------------------------------------------------------------
+    complex(dp), intent(in) :: U(:,:)
+    real(dp), intent(in) :: s(:)
+    complex(dp), intent(out) :: Shalf(:,:)
+
+    integer :: n, i
+    complex(dp), allocatable :: tmp(:,:)
+
+    n = size(s)
+    allocate(tmp(n,n))
+    do i=1,n
+        tmp(:,i) = U(:,i) * sqrt(max(s(i),0._dp))
+    end do
+    call zgemm('N','C',n,n,n,(1._dp,0._dp),tmp,n,U,n,(0._dp,0._dp),Shalf,n)
 end subroutine
 
 subroutine tic(times,slot)

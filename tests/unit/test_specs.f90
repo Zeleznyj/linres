@@ -89,9 +89,9 @@ f = get_formula_spec(101);call assert_true(f%needs_omega, 'f101 needs omega')
 f = get_formula_spec(2);  call assert_true(.not. f%needs_eps .and. .not. f%needs_T, 'f2 needs nothing')
 
 !---- velocity-derivative need ----
-f = get_formula_spec(21); call assert_true(.not. f%needs_vk_dk, 'f21 no vk_dk')
-f = get_formula_spec(22); call assert_true(f%needs_vk_dk, 'f22 needs vk_dk')
-f = get_formula_spec(23); call assert_true(f%needs_vk_dk, 'f23 needs vk_dk')
+f = get_formula_spec(21); call assert_true(.not. f%needs_curvature, 'f21 no curvature')
+f = get_formula_spec(22); call assert_true(f%needs_curvature, 'f22 needs curvature')
+f = get_formula_spec(23); call assert_true(f%needs_curvature, 'f23 needs curvature')
 
 !---- gamma-scaling kind (drives eval_k distribution) ----
 f = get_formula_spec(1);  call assert_eq_int(f%gamma_kind, GAMMA_INV,   'f1 GAMMA_INV')

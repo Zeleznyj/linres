@@ -256,11 +256,16 @@ function linres_eval(gam,Ef,w,mat1,mat2,formula,zero_cutoff,eps,T,omega) result(
 
 end function
 
-recursive function boltzmann2_eval(Ef,w,mat1,vmat,T,formula,vdkmat) result(x)
+recursive function boltzmann2_eval(Ef,w,mat1,vmat,T,formula,curv) result(x)
     !--------------------------------------------------------------------------
     !Evaluates second-order Boltzmann formula
     !
     !THe output has units of C^2*Ang^2/(eV)^2*[mat1]
+    !
+    !Args:
+    !   curv: band curvature curv(n,j,k) = 1/hbar^2 d^2E_n/dk_j dk_k, shape
+    !       (n,3,3), as returned by gen_model%band_curvature; needed for
+    !       formulas 22 and 23
     !--------------------------------------------------------------------------
 
     real(dp), intent(in) :: Ef
@@ -269,13 +274,12 @@ recursive function boltzmann2_eval(Ef,w,mat1,vmat,T,formula,vdkmat) result(x)
     complex(dp), intent(in) :: vmat(:,:,:)
     real(dp), intent(in) :: T
     integer, intent(in) :: formula
-    complex(dp), intent(in), optional :: vdkmat(:,:,:,:)
+    real(dp), intent(in), optional :: curv(:,:,:)
 
     real(dp), allocatable :: x(:,:,:)
 
-    integer :: i,j,k,n,m,n_wann
+    integer :: i,j,k,n,n_wann
     real(dp) :: f,kT
-    real(dp) :: machine_eps
     integer :: nmat1
 
     n_wann = size(w)
@@ -299,30 +303,21 @@ recursive function boltzmann2_eval(Ef,w,mat1,vmat,T,formula,vdkmat) result(x)
         x = x/2.0_dp
 
     elseif (formula == 22) then
-        machine_eps = epsilon(machine_eps)
-        if (.not. present(vdkmat) ) then
-            stop 'vdkmat must be present for formula 22'
+        if (.not. present(curv) ) then
+            stop 'curv must be present for formula 22'
         end if
         do n=1,n_wann
             f = Fermi_Dirac_d1(w(n),Ef,T)
             do i=1,nmat1
                 do j=1,3
                     do k=1,3
-                        x(i,j,k) = x(i,j,k) + mat1(n,n,i) * vdkmat(n,n,j,k) * f
-                        do m=1,n_wann
-                            if  (n /= m) then
-                               !we have to get rid of degenerate states, otherwise this would diverge
-                                if ( abs(w(n)-w(m)) / abs(w(n)+w(m)) > 1000 * machine_eps ) then
-                                    x(i,j,k) = x(i,j,k) + mat1(n,n,i) * 2 * dble(vmat(n,m,j)*vmat(m,n,k)) / (w(n)-w(m)) * f
-                                end if
-                            end if
-                        end do
+                        x(i,j,k) = x(i,j,k) + mat1(n,n,i) * curv(n,j,k) * f
                     end do
                 end do
             end do
         end do
     elseif (formula == 23) then
-        x = boltzmann2_eval(Ef,w,mat1,vmat,T,21) + boltzmann2_eval(Ef,w,mat1,vmat,T,22,vdkmat)
+        x = boltzmann2_eval(Ef,w,mat1,vmat,T,21) + boltzmann2_eval(Ef,w,mat1,vmat,T,22,curv)
     elseif (formula /= 0) then
         stop 'wrong formula switch'
     endif

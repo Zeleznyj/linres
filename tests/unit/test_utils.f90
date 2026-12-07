@@ -10,6 +10,7 @@ implicit none
 private
 public :: init_tests, finish_tests
 public :: assert_true, assert_eq_int, assert_close, assert_close_c, assert_close_arr
+public :: assert_close_arr_c, max_abs_diff_c
 
 integer :: n_pass = 0
 integer :: n_fail = 0
@@ -88,6 +89,30 @@ subroutine assert_close_arr(got, want, msg, rtol, atol)
         end do
     end if
     call record(ok, msg)
+end subroutine
+
+real(dp) function max_abs_diff_c(got, want) result(d)
+    !max |got - want| over all elements of two complex matrices
+    complex(dp), intent(in) :: got(:,:), want(:,:)
+    d = maxval(abs(got - want))
+end function
+
+subroutine assert_close_arr_c(got, want, msg, rtol, atol)
+    !matrix comparison: max|got-want| <= atol + rtol*max|want|
+    complex(dp), intent(in) :: got(:,:), want(:,:)
+    character(len=*), intent(in) :: msg
+    real(dp), intent(in), optional :: rtol, atol
+    real(dp) :: rt, at, d, tol
+    rt = 1.0e-12_dp; if (present(rtol)) rt = rtol
+    at = 1.0e-12_dp; if (present(atol)) at = atol
+    if (any(shape(got) /= shape(want))) then
+        call record(.false., msg)
+        return
+    end if
+    d = maxval(abs(got - want))
+    tol = at + rt*maxval(abs(want))
+    call record(d <= tol, msg)
+    if (d > tol) write(*,'(a,es12.4,a,es12.4)') '    max|diff|=', d, ' tol=', tol
 end subroutine
 
 subroutine finish_tests()

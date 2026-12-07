@@ -17,6 +17,7 @@ complex(dp) :: m1(2,2,1), m2(2,2,1)
 real(dp), allocatable :: x(:,:), x2(:,:)
 ! boltzmann
 complex(dp) :: bm1(2,2,1), vmat(2,2,3), vdk(2,2,3,3)
+real(dp) :: curv(2,3,3)
 real(dp), allocatable :: b21(:,:,:), b22(:,:,:), b23(:,:,:)
 integer :: jj, kk
 logical :: ok
@@ -97,9 +98,23 @@ call assert_close(b21(1,1,1), expected, 'formula 21 closed form', rtol=1.0e-10_d
 ! symmetry in (j,k)
 call assert_close(b21(1,1,2), b21(1,2,1), 'formula 21 symmetric in (j,k)', rtol=1.0e-12_dp)
 
+! formula 22 takes the band curvature (as from gen_model%band_curvature):
+! curv(n,j,k) = Re vdk(n,n,j,k) + sum_{m/=n} 2 Re(v_nm,j v_mn,k)/(w_n-w_m)
+do jj = 1, 3
+    do kk = 1, 3
+        curv(1,jj,kk) = dble(vdk(1,1,jj,kk)) + 2*dble(vmat(1,2,jj)*vmat(2,1,kk))/(w(1)-w(2))
+        curv(2,jj,kk) = dble(vdk(2,2,jj,kk)) + 2*dble(vmat(2,1,jj)*vmat(1,2,kk))/(w(2)-w(1))
+    end do
+end do
+b22 = boltzmann2_eval(Ef, w, bm1, vmat, T, 22, curv)
+! closed form for (i=1,j=1,k=1): sum_n m1_nn * curv_n * f1(w_n) * e^2 (hbar/2)^2
+expected = ( 2.0_dp*(0.9_dp + 2*0.5_dp/(w(1)-w(2)))*Fermi_Dirac_d1(w(1),Ef,T) &
+           + 1.0_dp*(0.8_dp + 2*0.5_dp/(w(2)-w(1)))*Fermi_Dirac_d1(w(2),Ef,T) ) &
+           * eele**2 * (hbar/2)**2
+call assert_close(b22(1,1,1), expected, 'formula 22 closed form', rtol=1.0e-10_dp, atol=0.0_dp)
+
 ! recursion: 23 == 21 + 22
-b22 = boltzmann2_eval(Ef, w, bm1, vmat, T, 22, vdk)
-b23 = boltzmann2_eval(Ef, w, bm1, vmat, T, 23, vdk)
+b23 = boltzmann2_eval(Ef, w, bm1, vmat, T, 23, curv)
 ok = .true.
 do jj = 1, 3
     do kk = 1, 3

@@ -1,11 +1,15 @@
 module generic_model
 use input, only: read_structure
+use eval_k_helpers, only: eigen, mat_ele, tic, toc
 
 integer, parameter,private :: dp=kind(0.d0)
 
 type, abstract :: gen_model
     integer :: n_orb
     integer :: f_type
+    !true for models in a non-orthogonal basis (overlap S /= 1); such models
+    !override diagonalize, velocity_ele and band_curvature
+    logical :: nonorth = .false.
     contains
         procedure(init_Int), deferred :: init
         procedure(create_smat_Int), deferred :: create_smat
@@ -15,6 +19,10 @@ type, abstract :: gen_model
         procedure(def_projs_Int), deferred :: def_projs
         procedure :: get_latt_vecs
         procedure :: create_lmat
+        procedure :: diagonalize
+        procedure :: velocity_ele
+        procedure :: band_curvature
+        procedure :: report
 end type
 
 abstract interface 
@@ -82,6 +90,126 @@ contains
         integer, optional, intent(in) :: atom
 
         stop "Orbital angular momentum is not implemented"
+    end subroutine
+
+    subroutine report(self)
+        !--------------------------------------------------------------------------
+        !End-of-run report of model-specific statistics. Collective: called by all
+        !ranks at the end of linres. Default: nothing.
+        !--------------------------------------------------------------------------
+        class(gen_model) :: self
+    end subroutine
+
+    subroutine diagonalize(self,k,w,evecs,times)
+        !--------------------------------------------------------------------------
+        !Eigenvalues and eigenvectors at point k.
+        !
+        !Default implementation for orthogonal models: H(k) from create_Hk and a
+        !standard Hermitian eigenproblem. Non-orthogonal models override this
+        !(generalized eigenproblem H C = S C E, with C^dagger S C = 1).
+        !
+        !Args:
+        !   k: the k-point
+        !   times: optional timing array; slot 7 (build H) and 8 (diagonalize)
+        !
+        !Returns:
+        !   w: eigenvalues
+        !   evecs: eigenvectors, stored as columns
+        !--------------------------------------------------------------------------
+        class(gen_model) :: self
+        real(dp), intent(in) :: k(3)
+        real(dp), allocatable, intent(out) :: w(:)
+        complex(dp), allocatable, intent(out) :: evecs(:,:)
+        real(dp), optional, intent(inout) :: times(10,2)
+
+        call tic(times,7)
+        call self%create_Hk(k,evecs)
+        call toc(times,7)
+
+        call tic(times,8)
+        call eigen(evecs,w)
+        call toc(times,8)
+    end subroutine
+
+    subroutine velocity_ele(self,k,w,evecs,v_ele)
+        !--------------------------------------------------------------------------
+        !Matrix elements of the velocity operator in the eigenbasis.
+        !
+        !Default implementation: v_ele(:,:,a) = evecs^dagger create_vk(:,:,a) evecs.
+        !Units are those of create_vk (Angstrom/s).
+        !
+        !Args:
+        !   k: the k-point
+        !   w: eigenvalues at k (unused by the default implementation)
+        !   evecs: eigenvectors at k (columns), as returned by diagonalize
+        !
+        !Returns:
+        !   v_ele(n,m,a): <n|v_a|m>, shape (n,n,3)
+        !--------------------------------------------------------------------------
+        class(gen_model) :: self
+        real(dp), intent(in) :: k(3), w(:)
+        complex(dp), intent(in) :: evecs(:,:)
+        complex(dp), intent(out) :: v_ele(:,:,:)
+
+        complex(dp), allocatable :: vk(:,:,:)
+        integer :: i
+
+        call self%create_vk(k,vk)
+        do i=1,3
+            call mat_ele(vk(:,:,i),evecs,v_ele(:,:,i))
+        end do
+    end subroutine
+
+    subroutine band_curvature(self,k,w,evecs,v_ele,curv)
+        !--------------------------------------------------------------------------
+        !Band curvature 1/hbar^2 d^2 E_n / dk_j dk_l for every band.
+        !
+        !Default implementation (second-order perturbation theory):
+        !   curv(n,j,l) = Re[vdk_ele(n,n,j,l)]
+        !       + sum_{m/=n} 2 Re(v_ele(n,m,j) v_ele(m,n,l)) / (w(n)-w(m))
+        !with vdk_ele = evecs^dagger create_vk_dk(:,:,j,l) evecs. Degenerate pairs
+        !(abs(w(n)-w(m))/abs(w(n)+w(m)) <= 1000*machine epsilon) are skipped.
+        !
+        !Args:
+        !   k: the k-point
+        !   w: eigenvalues at k
+        !   evecs: eigenvectors at k (columns)
+        !   v_ele: velocity matrix elements in the eigenbasis, as from velocity_ele
+        !
+        !Returns:
+        !   curv(n,j,l): shape (n,3,3), units of v^2/energy (Angstrom^2/(eV s^2))
+        !--------------------------------------------------------------------------
+        class(gen_model) :: self
+        real(dp), intent(in) :: k(3), w(:)
+        complex(dp), intent(in) :: evecs(:,:), v_ele(:,:,:)
+        real(dp), intent(out) :: curv(:,:,:)
+
+        complex(dp), allocatable :: vk_dk(:,:,:,:), vdk_ele(:,:)
+        real(dp) :: machine_eps
+        integer :: n, m, j, l, n_wann
+
+        n_wann = size(w)
+        machine_eps = epsilon(machine_eps)
+        allocate(vdk_ele(n_wann,n_wann))
+
+        call self%create_vk_dk(k,vk_dk)
+
+        do l=1,3
+            do j=1,3
+                call mat_ele(vk_dk(:,:,j,l),evecs,vdk_ele)
+                do n=1,n_wann
+                    curv(n,j,l) = dble(vdk_ele(n,n))
+                    do m=1,n_wann
+                        if (n /= m) then
+                            !we have to get rid of degenerate states, otherwise this would diverge
+                            if ( abs(w(n)-w(m)) / abs(w(n)+w(m)) > 1000 * machine_eps ) then
+                                curv(n,j,l) = curv(n,j,l) + 2 * dble(v_ele(n,m,j)*v_ele(m,n,l)) / (w(n)-w(m))
+                            end if
+                        end if
+                    end do
+                end do
+            end do
+        end do
     end subroutine
 
 end module

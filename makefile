@@ -40,7 +40,7 @@ compile = -I$(mkl_mod) -I$(MKLROOT)/include -I$(jf_dir)
 
 objects = constants.o quantity_specs.o formula_specs.o eval_k_helpers.o input.o \
           funcs.o response_kernels.o k_integrate.o generic_model.o wann_model.o \
-          tb_model.o fplo_model.o Rashba_model.o quantity_ops.o eval_k.o \
+          tb_model.o fplo_model.o openmx_model.o openmx_pao_model.o Rashba_model.o quantity_ops.o eval_k.o \
           response.o bands.o k_resolved.o
 
 DEBUG ?= 0
@@ -85,7 +85,7 @@ $(jf_lib):
 # `make test` builds and runs them; use DEBUG=1 for bounds-checked runs.
 #--------------------------------------------------------------------------
 test_support = tests/unit/test_utils.o tests/unit/mock_model.o
-UNIT_TESTS = test_specs test_params test_funcs test_linalg test_kernels test_operator_build
+UNIT_TESTS = test_specs test_params test_funcs test_linalg test_kernels test_operator_build test_pipeline test_nonorth
 
 tests/unit/%.o: tests/unit/%.f90 $(objects)
 	$(f90comp) -c $< -o $@ $(compile) $(opt) -I. -module tests/unit

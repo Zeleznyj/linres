@@ -34,7 +34,7 @@ type :: formula_spec_t
     logical :: needs_eps   = .false.
     logical :: needs_T     = .false.
     logical :: needs_omega = .false.
-    logical :: needs_vk_dk = .false.
+    logical :: needs_curvature = .false.
     integer :: gamma_kind  = GAMMA_PER
     integer :: kernel      = KERNEL_LINRES
 end type
@@ -73,11 +73,11 @@ pure function get_formula_spec(id) result(f)
     case (21)   ! 2nd-order Boltzmann; needs T
         f = formula_spec_t(id=21, valid=.true., order=2, needs_T=.true., &
                            gamma_kind=GAMMA_INV2, kernel=KERNEL_BOLTZ2)
-    case (22)   ! 2nd-order Boltzmann + velocity derivative; needs T, vk_dk
-        f = formula_spec_t(id=22, valid=.true., order=2, needs_T=.true., needs_vk_dk=.true., &
+    case (22)   ! 2nd-order Boltzmann + band curvature; needs T, curvature
+        f = formula_spec_t(id=22, valid=.true., order=2, needs_T=.true., needs_curvature=.true., &
                            gamma_kind=GAMMA_INV2, kernel=KERNEL_BOLTZ2)
-    case (23)   ! 21 + 22; needs T, vk_dk
-        f = formula_spec_t(id=23, valid=.true., order=2, needs_T=.true., needs_vk_dk=.true., &
+    case (23)   ! 21 + 22; needs T, curvature
+        f = formula_spec_t(id=23, valid=.true., order=2, needs_T=.true., needs_curvature=.true., &
                            gamma_kind=GAMMA_INV2, kernel=KERNEL_BOLTZ2)
     case default
         f%id = id
