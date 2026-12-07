@@ -1,7 +1,7 @@
 module constants
 implicit none
 
-character(len=10), parameter :: version = '0.5.0'
+character(len=10), parameter :: version = '0.6.0'
 
 !constants, units, etc
 integer, parameter :: dp=kind(0.d0)

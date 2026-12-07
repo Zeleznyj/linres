@@ -98,10 +98,7 @@ subroutine response_k(k,model,inp,X,times)
         call tic(times,2)
         allocate(curv(n_wann,3,3))
         call model%band_curvature(k,w,evecs,vk_ele,curv)
-        if (inp%rotate) then
-            call rotate_band_tensor(curv,inp%xaxis,inp%yaxis,inp%zaxis)
-            print *, 'Warning : rotated band curvature is not tested!'
-        endif
+        if (inp%rotate) call rotate_band_tensor(curv,inp%xaxis,inp%yaxis,inp%zaxis)
         call toc(times,2)
     endif
 
