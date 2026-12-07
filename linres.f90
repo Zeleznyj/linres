@@ -15,6 +15,7 @@ use tb_model_mod
 use Rashba_model_mod
 use fplo_model_mod
 use openmx_model_mod
+use openmx_pao_model_mod
 implicit none
 
 type(input_type) :: inp
@@ -52,6 +53,8 @@ elseif (inp%model == 'fplo') then
     allocate(fplo_model::model)
 elseif (inp%model == 'openmx') then
     allocate(openmx_model::model)
+elseif (inp%model == 'openmx_pao') then
+    allocate(openmx_pao_model::model)
 else
     stop 'wrong model type in input'
 endif
@@ -71,6 +74,8 @@ elseif (inp%mode == 'k_resolved') then
 else
     stop 'ERROR: Unknown mode'
 endif
+
+call model%report()
 
 if (rank == 0) then
     write(*,*) 'Linres finished'

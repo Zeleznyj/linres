@@ -22,6 +22,7 @@ type, abstract :: gen_model
         procedure :: diagonalize
         procedure :: velocity_ele
         procedure :: band_curvature
+        procedure :: report
 end type
 
 abstract interface 
@@ -89,6 +90,14 @@ contains
         integer, optional, intent(in) :: atom
 
         stop "Orbital angular momentum is not implemented"
+    end subroutine
+
+    subroutine report(self)
+        !--------------------------------------------------------------------------
+        !End-of-run report of model-specific statistics. Collective: called by all
+        !ranks at the end of linres. Default: nothing.
+        !--------------------------------------------------------------------------
+        class(gen_model) :: self
     end subroutine
 
     subroutine diagonalize(self,k,w,evecs,times)

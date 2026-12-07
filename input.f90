@@ -509,8 +509,8 @@ subroutine test(self,mode)
     !model
     if (mode2 == 'linres' ) then
         if ( self%model == 'None' ) stop 'Model must be defined.'
-        if (.not. any( [ character(len=6) ::  'tb','wann','Rashba','fplo','openmx' ] == self%model)) then
-            stop 'model must be one of wann,tb,Rashba,fplo,openmx'
+        if (.not. any( [ character(len=10) ::  'tb','wann','Rashba','fplo','openmx','openmx_pao' ] == self%model)) then
+            stop 'model must be one of wann,tb,Rashba,fplo,openmx,openmx_pao'
         endif
     endif
 
