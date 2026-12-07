@@ -5,6 +5,18 @@
 
 Full code documentation: [docs/openmx/openmx_model.md](docs/openmx/openmx_model.md).
 
+OpenMX results can also be used without Wannierization, directly in the non-orthogonal PAO basis
+(`model_type: "openmx_pao"`, any spin treatment, from the `.scfout` file written with
+`HS.fileout on`): see [docs/openmx/openmx_pao_model.md](docs/openmx/openmx_pao_model.md).
+
+| | `openmx` (CWF) | `openmx_pao` |
+|---|---|---|
+| OpenMX output | `.CWF.Hop` (OpenMX 4.0, `CWF.Calc on`) | `.scfout` (`HS.fileout on`, 3.9/4.0) |
+| spin | non-collinear only | collinear and non-collinear |
+| basis | orthogonal CWFs (energy window) | all PAOs, non-orthogonal |
+| velocity | f_type 0, 1, 2 | full (position integrals), centres, dHdk |
+| R range | k-grid box (truncated) | true neighbour lists of the PAOs |
+
 ## Workflow
 1. OpenMX: `scf.SpinPolarization NC`, `scf.SpinOrbit.Coupling on`, **odd** `scf.Kgrid`
    (it sets the R-box of `.CWF.Hop`), `CWF.Calc on`, `CWF.Guiding.Orbitals AO`,
