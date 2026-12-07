@@ -129,12 +129,12 @@ subroutine calculate_response(inp,model)
         write(*,*) 'time per 1 process and 1000 k points', (t4-t3) * ntasks / (inp%nk(1)*inp%nk(2)*inp%nk(3))
         write(*,*) 
         write(*,*) 'Detailed timings:'
-        write(*,*) 'constructing the velocity operator took:', times(1,2)-times(1,1), 's'
+        write(*,*) 'velocity matrix elements (eigenbasis) took:', times(1,2)-times(1,1), 's'
         write(*,*) 'constructing Hk took:', times(7,2)-times(7,1), 's'
         write(*,*) 'diagonalizing the Hamiltonian took:', times(8,2)-times(8,1), 's'
-        write(*,*) 'constructing the spin-operator (for all projections) took:', times(3,2)-times(3,1), 's'
-        write(*,*) 'matrix elements of velocity took:', times(2,2)-times(2,1), 's'
-        write(*,*) 'matrix elements of spin(for all projections) took:', times(4,2)-times(4,1), 's'
+        write(*,*) 'constructing the spin/orbital operator (for all projections) took:', times(3,2)-times(3,1), 's'
+        write(*,*) 'band curvature (formulas 22, 23) took:', times(2,2)-times(2,1), 's'
+        write(*,*) 'matrix elements of spin/orbital operators (and anticommutators) took:', times(4,2)-times(4,1), 's'
         write(*,*) 'evaluating all the linear response formulas for all gammas took:', times(5,2)-times(5,1), 's'
         write(*,*) 'response_k total:', times(6,2)-times(6,1), 's'
         write(*,*) 

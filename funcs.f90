@@ -349,6 +349,35 @@ subroutine rotate_matrix_vector(mat,theta,phi)
     mat(:,:,:)=rot_mat(:,:,:)
 end subroutine
 
+subroutine rotate_band_tensor(curv,xaxis,yaxis,zaxis)
+    !--------------------------------------------------------------------------
+    ! Rotates a per-band rank-2 tensor curv(n,3,3) to a new coordinate system:
+    ! curv_n -> R curv_n R^T, where the rows of R are xaxis, yaxis, zaxis. This is
+    ! the same axis convention as rotate_matrix_vector_axis applied to both
+    ! Cartesian indices.
+    !
+    !Args:
+    !   curv: the tensor, shape (n,3,3). This is overwritten on output
+    !   xaxis: the x-axis of the new coordinate system
+    !   yaxis: the y-axis of the new coordinate system
+    !   zaxis: the z-axis of the new coordinate system
+    !Returns:
+    !   curv: the rotated tensor
+    !--------------------------------------------------------------------------
+    real(dp), intent(inout) :: curv(:,:,:)
+    real(dp), intent(in) :: xaxis(3),yaxis(3),zaxis(3)
+
+    real(dp) :: rot(3,3)
+    integer :: n
+
+    rot(1,:) = xaxis
+    rot(2,:) = yaxis
+    rot(3,:) = zaxis
+    do n=1,size(curv,1)
+        curv(n,:,:) = matmul(rot,matmul(curv(n,:,:),transpose(rot)))
+    end do
+end subroutine
+
 subroutine rotate_matrix_vector_axis(mat,xaxis,yaxis,zaxis)
     !--------------------------------------------------------------------------
     ! Rotates a vector of matrices like (vx,vy,vz) with new coordinate system.

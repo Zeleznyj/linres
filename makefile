@@ -85,7 +85,7 @@ $(jf_lib):
 # `make test` builds and runs them; use DEBUG=1 for bounds-checked runs.
 #--------------------------------------------------------------------------
 test_support = tests/unit/test_utils.o tests/unit/mock_model.o
-UNIT_TESTS = test_specs test_params test_funcs test_linalg test_kernels test_operator_build
+UNIT_TESTS = test_specs test_params test_funcs test_linalg test_kernels test_operator_build test_pipeline
 
 tests/unit/%.o: tests/unit/%.f90 $(objects)
 	$(f90comp) -c $< -o $@ $(compile) $(opt) -I. -module tests/unit

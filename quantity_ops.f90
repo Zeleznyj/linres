@@ -76,13 +76,14 @@ contains
 end type
 
 abstract interface
-    subroutine build_op1_i(self, model, inp, k, Hk, vk, vk_ele, op1_ele, times)
+    subroutine build_op1_i(self, model, inp, k, evecs, w, vk_ele, op1_ele, times)
         import :: response_quantity, gen_model, input_type, dp
         class(response_quantity), intent(in) :: self
         class(gen_model) :: model
         type(input_type), intent(in) :: inp
         real(dp), intent(in) :: k(3)
-        complex(dp), intent(in) :: Hk(:,:), vk(:,:,:), vk_ele(:,:,:)
+        complex(dp), intent(in) :: evecs(:,:), vk_ele(:,:,:)
+        real(dp), intent(in) :: w(:)
         complex(dp), intent(out) :: op1_ele(:,:,:)
         real(dp), optional, intent(inout) :: times(10,2)
     end subroutine
@@ -128,12 +129,13 @@ function make_quantity(inp) result(q)
 end function
 
 !=== conductivity: op1 = velocity matrix elements ========================
-subroutine build_cond(self, model, inp, k, Hk, vk, vk_ele, op1_ele, times)
+subroutine build_cond(self, model, inp, k, evecs, w, vk_ele, op1_ele, times)
     class(conductivity_quantity), intent(in) :: self
     class(gen_model) :: model
     type(input_type), intent(in) :: inp
     real(dp), intent(in) :: k(3)
-    complex(dp), intent(in) :: Hk(:,:), vk(:,:,:), vk_ele(:,:,:)
+    complex(dp), intent(in) :: evecs(:,:), vk_ele(:,:,:)
+    real(dp), intent(in) :: w(:)
     complex(dp), intent(out) :: op1_ele(:,:,:)
     real(dp), optional, intent(inout) :: times(10,2)
 
@@ -141,12 +143,13 @@ subroutine build_cond(self, model, inp, k, Hk, vk, vk_ele, op1_ele, times)
 end subroutine
 
 !=== vector quantities (cisp, oree): vector op -> mat_ele ================
-subroutine build_vector(self, model, inp, k, Hk, vk, vk_ele, op1_ele, times)
+subroutine build_vector(self, model, inp, k, evecs, w, vk_ele, op1_ele, times)
     class(vector_quantity), intent(in) :: self
     class(gen_model) :: model
     type(input_type), intent(in) :: inp
     real(dp), intent(in) :: k(3)
-    complex(dp), intent(in) :: Hk(:,:), vk(:,:,:), vk_ele(:,:,:)
+    complex(dp), intent(in) :: evecs(:,:), vk_ele(:,:,:)
+    real(dp), intent(in) :: w(:)
     complex(dp), intent(out) :: op1_ele(:,:,:)
     real(dp), optional, intent(inout) :: times(10,2)
 
@@ -163,7 +166,7 @@ subroutine build_vector(self, model, inp, k, Hk, vk, vk_ele, op1_ele, times)
             call tic(times,4)
             base = (n-1)*3
             do i = 1, 3
-                call mat_ele(vec(:,:,i), Hk, op1_ele(:,:,base+i))
+                call mat_ele(vec(:,:,i), evecs, op1_ele(:,:,base+i))
             end do
             call toc(times,4)
         end do
@@ -174,7 +177,7 @@ subroutine build_vector(self, model, inp, k, Hk, vk, vk_ele, op1_ele, times)
         if (inp%rotate) call rotate_matrix_vector_axis(vec,inp%xaxis,inp%yaxis,inp%zaxis)
         call toc(times,3)
         do i = 1, 3
-            call mat_ele(vec(:,:,i), Hk, op1_ele(:,:,i))
+            call mat_ele(vec(:,:,i), evecs, op1_ele(:,:,i))
         end do
     end if
 end subroutine
@@ -212,35 +215,43 @@ subroutine make_orbital_vector(self, model, k, inp, vec, atom)
 end subroutine
 
 !=== anticommutator quantities (she, ohe): 1/2 {A, v} ====================
-subroutine build_anticommutator(self, model, inp, k, Hk, vk, vk_ele, op1_ele, times)
+subroutine build_anticommutator(self, model, inp, k, evecs, w, vk_ele, op1_ele, times)
     class(anticommutator_quantity), intent(in) :: self
     class(gen_model) :: model
     type(input_type), intent(in) :: inp
     real(dp), intent(in) :: k(3)
-    complex(dp), intent(in) :: Hk(:,:), vk(:,:,:), vk_ele(:,:,:)
+    complex(dp), intent(in) :: evecs(:,:), vk_ele(:,:,:)
+    real(dp), intent(in) :: w(:)
     complex(dp), intent(out) :: op1_ele(:,:,:)
     real(dp), optional, intent(inout) :: times(10,2)
 
-    complex(dp), allocatable :: A(:,:,:)
-    complex(dp), allocatable :: avmat(:,:)
+    complex(dp), allocatable :: A(:,:,:), A_ele(:,:,:)
     integer :: i, j, n_wann
 
-    n_wann = size(Hk,1)
-    allocate(avmat(n_wann,n_wann))
+    n_wann = size(evecs,2)
+    allocate(A_ele(n_wann,n_wann,3))
 
     call tic(times,3)
     call self%make_op(model, k, A)
     if (inp%rotate) call rotate_matrix_vector_axis(A,inp%xaxis,inp%yaxis,inp%zaxis)
     call toc(times,3)
 
+    call tic(times,4)
+    do i = 1, 3
+        call mat_ele(A(:,:,i), evecs, A_ele(:,:,i))
+    end do
+
+    !1/2 of the anticommutator of A_i and v_j, formed from the eigenbasis matrices:
+    !(AB)_nm = sum_l A_nl B_lm. This needs no basis products (which would require
+    !S^-1 in a non-orthogonal basis) and equals evecs^dagger 1/2{A,v} evecs for
+    !unitary eigenvectors.
     do i = 1, 3
         do j = 1, 3
-            !1/2 of the anticommutator of A_i and v_j
-            call gemm(vk(:,:,j), A(:,:,i), avmat, alpha=dcmplx(0.5_dp), beta=dcmplx(0))
-            call gemm(A(:,:,i), vk(:,:,j), avmat, alpha=dcmplx(0.5_dp), beta=dcmplx(1))
-            call mat_ele(avmat, Hk, op1_ele(:,:,3*(j-1)+i))
+            call gemm(vk_ele(:,:,j), A_ele(:,:,i), op1_ele(:,:,3*(j-1)+i), alpha=dcmplx(0.5_dp), beta=dcmplx(0))
+            call gemm(A_ele(:,:,i), vk_ele(:,:,j), op1_ele(:,:,3*(j-1)+i), alpha=dcmplx(0.5_dp), beta=dcmplx(1))
         end do
     end do
+    call toc(times,4)
 end subroutine
 
 subroutine make_op_spin(self, model, k, A)

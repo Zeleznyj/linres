@@ -82,7 +82,7 @@ k_resolved.o: compat/gfortran/k_resolved.f90
 # plus the shared test support objects (assertion harness + mock model).
 #--------------------------------------------------------------------------
 test_support = tests/unit/test_utils.o tests/unit/mock_model.o
-UNIT_TESTS = test_specs test_params test_funcs test_linalg test_kernels test_operator_build
+UNIT_TESTS = test_specs test_params test_funcs test_linalg test_kernels test_operator_build test_pipeline
 
 tests/unit/%.o: tests/unit/%.f90
 	$(f90comp) -c $< -o $@ $(compile) $(opt) -I.

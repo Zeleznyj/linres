@@ -110,8 +110,7 @@ subroutine calculate_k_resolved_para(inp,model)
                         call response_k(k,model,inp,X)
                         X_all2(k1+1,k2+1,:,:) = X
                     elseif ( inp%mode == 'bands' ) then
-                        call model%create_Hk(k,Hk)
-                        call eigen(Hk,w)
+                        call model%diagonalize(k,w,Hk)
                         X_bands2(k1+1,k2+1,:) = w
                     endif
 
@@ -176,8 +175,7 @@ subroutine calculate_k_resolved_para(inp,model)
                 call response_k(k,model,inp,X)
                 X3_local(i_l,:,:) = X
             elseif ( inp%mode == 'bands' ) then
-                call model%create_Hk(k,Hk)
-                call eigen(Hk,w)
+                call model%diagonalize(k,w,Hk)
                 X_bands3_local(i_l,:) = w
             endif
 

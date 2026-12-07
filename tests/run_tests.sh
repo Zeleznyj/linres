@@ -11,7 +11,8 @@ testdir=.
 outdir=./test_run
 
 #mpicommand="mpirun -bind-to core"
-mpicommand="mpirun -n ${NPROC:-14}"
+#number of MPI processes: NPROC from the environment (default 6), e.g. NPROC=12 ./run_tests.sh
+mpicommand="mpirun -n ${NPROC:-6}"
 #----------------------------------------
 
 if [ $# -eq 0 ]; then

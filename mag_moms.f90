@@ -89,8 +89,7 @@ contains
 
         allocate(mom_k(3*n_projs))
         allocate(ele(n_wann,n_wann))
-        call model%create_Hk(k,Hk)
-        call eigen(Hk,w)
+        call model%diagonalize(k,w,Hk)
 
         mom_k = 0_dp
 

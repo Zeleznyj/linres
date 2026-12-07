@@ -2,7 +2,7 @@ module eval_k
 use constants
 use input
 use generic_model
-use funcs, only: rotate_matrix_vector_axis
+use funcs, only: rotate_matrix_vector_axis, rotate_band_tensor
 use eval_k_helpers, only: eigen, mat_ele, tic, toc
 use response_kernels, only: linres_eval, boltzmann2_eval, spectral_function
 use quantity_ops, only: response_quantity, make_quantity
@@ -48,10 +48,10 @@ subroutine response_k(k,model,inp,X,times)
     real(dp), intent(out), allocatable :: X(:,:)
     real(dp), optional, intent(inout) :: times(10,2)
 
-    complex(dp), allocatable :: Hk(:,:)
-    complex(dp), allocatable :: vk(:,:,:),vk_dk(:,:,:,:)
+    complex(dp), allocatable :: evecs(:,:)
     real(dp), allocatable :: w(:)
-    complex(dp), allocatable :: vk_ele(:,:,:),vk_dk_ele(:,:,:,:)
+    complex(dp), allocatable :: vk_ele(:,:,:)
+    real(dp), allocatable :: curv(:,:,:)
     complex(dp), allocatable :: op1_ele(:,:,:)
     integer :: n_wann
     integer :: n_op1,n_op12
@@ -63,24 +63,13 @@ subroutine response_k(k,model,inp,X,times)
     logical, allocatable :: calculated(:)
     class(response_quantity), allocatable :: quant
     type(formula_spec_t) :: fs
-    logical :: need_vk_dk
+    logical :: need_curv
 
     call tic(times,6)
 
-    n_wann = model%n_orb
-
-    call tic(times,7)
-    !creates the k-dependent Hamiltonian at point k
-    call model%create_Hk(k,Hk)
-
-    call toc(times,7)
-
-    call tic(times,8)
-
-    !finds eigenvalues and eigenfunctions of Hk
-    call eigen(Hk,w)
-
-    call toc(times,8)
+    !eigenvalues and eigenvectors at k (times slots 7: build H, 8: diagonalize)
+    call model%diagonalize(k,w,evecs,times)
+    n_wann = size(w)
 
 
     if (inp%linres == 'spectrum') then
@@ -89,15 +78,34 @@ subroutine response_k(k,model,inp,X,times)
         print *, 'spectrum end'
     endif
 
+    allocate(vk_ele(n_wann,n_wann,3))
+
     call tic(times,1)
 
-    !constructs the velocity operator
-    call model%create_vk(k,vk)
-    if (inp%rotate) call rotate_matrix_vector_axis(vk,inp%xaxis,inp%yaxis,inp%zaxis)
+    !matrix elements of the velocity operator in the eigenbasis, these are always needed
+    call model%velocity_ele(k,w,evecs,vk_ele)
 
     call toc(times,1)
 
-    allocate(vk_ele(n_wann,n_wann,3))
+    !band curvature is needed only by formulas that declare it; it is computed
+    !from the unrotated velocity and rotated together with it
+    need_curv = .false.
+    do i=1,inp%params%n_formulas
+        fs = get_formula_spec(inp%params%formulas(i))
+        if (fs%needs_curvature) need_curv = .true.
+    end do
+    if ( need_curv ) then
+        call tic(times,2)
+        allocate(curv(n_wann,3,3))
+        call model%band_curvature(k,w,evecs,vk_ele,curv)
+        if (inp%rotate) then
+            call rotate_band_tensor(curv,inp%xaxis,inp%yaxis,inp%zaxis)
+            print *, 'Warning : rotated band curvature is not tested!'
+        endif
+        call toc(times,2)
+    endif
+
+    if (inp%rotate) call rotate_matrix_vector_axis(vk_ele,inp%xaxis,inp%yaxis,inp%zaxis)
 
     !n_op1 is the number of first operators in the linear response formula
     n_op1 = inp%n_op1
@@ -110,42 +118,11 @@ subroutine response_k(k,model,inp,X,times)
     calculated = .false.
     X = 0_dp
 
-    call tic(times,2)
-
-    !matrix elements of the velocity operator, these are always needed
-    do i=1,3
-        call mat_ele(vk(:,:,i),Hk,vk_ele(:,:,i))
-    end do
-
-    call toc(times,2)
-
     !construct the first operator op1_ele (polymorphic dispatch on the quantity)
     quant = make_quantity(inp)
     n_op12 = quant%n_op12      ! per-projection operator block size (3 or 9)
-    call quant%build_op1(model, inp, k, Hk, vk, vk_ele, op1_ele, times)
+    call quant%build_op1(model, inp, k, evecs, w, vk_ele, op1_ele, times)
 
-    !velocity k-derivatives are needed only by formulas that declare it
-    need_vk_dk = .false.
-    do i=1,inp%params%n_formulas
-        fs = get_formula_spec(inp%params%formulas(i))
-        if (fs%needs_vk_dk) need_vk_dk = .true.
-    end do
-    if ( need_vk_dk ) then
-        call model%create_vk_dk(k,vk_dk)
-        if (inp%rotate) then
-            do i=1,3
-                call rotate_matrix_vector_axis(vk_dk(:,:,:,i),inp%xaxis,inp%yaxis,inp%zaxis)
-                call rotate_matrix_vector_axis(vk_dk(:,:,i,:),inp%xaxis,inp%yaxis,inp%zaxis)
-            end do
-            print *, 'Warning : rotated vk_dk is not tested!'
-        endif
-        allocate(vk_dk_ele(n_wann,n_wann,3,3))
-        do i=1,3
-            do j=1,3
-                call mat_ele(vk_dk(:,:,i,j),Hk,vk_dk_ele(:,:,i,j))
-            end do
-        end do
-    endif
 
     call tic(times,5)
 
@@ -191,8 +168,8 @@ subroutine response_k(k,model,inp,X,times)
 
         !gamma dependence is 1/Gamma^2 (the gamma factor is not included in the eval function)
         case (GAMMA_INV2)
-            if (fs%needs_vk_dk) then
-                Xboltz2 = boltzmann2_eval(Ef,w,op1_ele,vk_ele,inp%T,formula,vk_dk_ele)
+            if (fs%needs_curvature) then
+                Xboltz2 = boltzmann2_eval(Ef,w,op1_ele,vk_ele,inp%T,formula,curv)
             else
                 Xboltz2 = boltzmann2_eval(Ef,w,op1_ele,vk_ele,inp%T,formula)
             endif
