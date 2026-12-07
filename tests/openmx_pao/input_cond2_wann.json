@@ -1,0 +1,65 @@
+{
+ "calculation": {
+  "nk": 16,
+  "gammas": [
+   0.1,
+   0.3
+  ],
+  "fermi": [
+   0.0,
+   1.5
+  ],
+  "calc": "cond",
+  "formulas": [
+   21
+  ],
+  "temperature": 1000
+ },
+ "model": {
+  "model_type": "wann",
+  "lattice_vectors": [
+   [
+    3.0,
+    0.0,
+    0.0
+   ],
+   [
+    0.3,
+    3.2,
+    0.0
+   ],
+   [
+    0.2,
+    0.1,
+    3.4
+   ]
+  ],
+  "wann": {
+   "prefix": "../files/synthetic_pao/ref",
+   "f_type": 0,
+   "s_type": 1
+  },
+  "def_projections": [
+   [
+    1,
+    2,
+    3,
+    4,
+    9,
+    10,
+    11,
+    12
+   ],
+   [
+    5,
+    6,
+    7,
+    8,
+    13,
+    14,
+    15,
+    16
+   ]
+  ]
+ }
+}

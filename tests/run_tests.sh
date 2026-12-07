@@ -100,3 +100,13 @@ if [ $calc = "all" ] || [ $calc = "Pt_omx" ]; then
 
     cd ..
 fi
+
+if [ $calc = "all" ] || [ $calc = "openmx_pao" ]; then
+    # non-orthogonal PAO model (openmx_pao_model.f90): synthetic exact-equivalence
+    # tests, compared with each other (no reference files), see openmx_pao/run_equivalence.sh
+    echo "running openmx_pao tests"
+    # $linres and $outdir are relative to tests/files/<material> unless absolute
+    case $linres in /*) lp=$linres ;; *) lp=$(readlink -f GaAs/$linres) ;; esac
+    case $outdir in /*) op=$outdir/openmx_pao ;; *) op=$(readlink -m GaAs/../../$outdir/openmx_pao) ;; esac
+    NPROC=${NPROC:-6} ../openmx_pao/run_equivalence.sh $lp $op
+fi
