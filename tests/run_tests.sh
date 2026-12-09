@@ -97,6 +97,7 @@ if [ $calc = "all" ] || [ $calc = "Pt_omx" ]; then
     $mpicommand $linres -i input_cond.json > ../../$outdir/Pt_omx/cond_out
     $mpicommand $linres -i input_cisp.json > ../../$outdir/Pt_omx/cisp_out
     $mpicommand $linres -i input_cond_omega.json > ../../$outdir/Pt_omx/cond_omega_out
+    $mpicommand $linres -i input_she_shortest.json > ../../$outdir/Pt_omx/she_shortest_out
 
     cd ..
 fi

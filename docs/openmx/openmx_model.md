@@ -52,8 +52,9 @@ How `Hop` is laid out:
   `R = (n1 − (N1−1)/2, n2 − (N2−1)/2, n3 − (N3−1)/2)`, using integer division as in C.
 * Inside one matrix the storage is column-major: element (i, j) is at offset `j*TNum_CWFs + i`. Read into a
   Fortran `buf(n,n)`, this gives `buf(i,j)` directly.
-* `Hop(R)(i,j) = <w_i,0|H|w_j,R>`. linres uses `H(k) = Σ_R exp(i k·R) H(R)`. All degeneracy
-  weights are 1 (no Wigner–Seitz weights).
+* `Hop(R)(i,j) = <w_i,0|H|w_j,R>`. linres uses `H(k) = Σ_R exp(i k·R) H(R)`. With the default
+  placement `"box"` all degeneracy weights are 1 (no Wigner–Seitz weights). With `"shortest"`
+  (section 3) every R is moved to its shortest images first.
 * CWF order: atom by atom. Within an atom: N orbitals with spin ↑, then the same N orbitals with spin ↓.
 
 Checks in `read_hop`:
@@ -93,6 +94,7 @@ exactly. The CODATA values in `constants.f90` would give a mismatch of about 1e-
 | `openmx.positions_unit` | no | `"ang"` (default), `"a.u."` (Bohr) or `"frac"` |
 | `openmx.fermi` | no | Fermi level in eV (OpenMX `ChemP`). It is subtracted from the diagonal of H(R=0), so linres `fermi` values are relative to it. |
 | `openmx.guiding` | no | `"AO"` (default), `"HO"` or `"MO"`. Only `"AO"` allows `create_smat`. |
+| `openmx.placement` | no | `"box"` (default) or `"shortest"`. `"box"`: every H(R) at the R of the OpenMX box. `"shortest"`: every H(R) at its shortest images R + N·t (N = box size, t in [−2, 2]³); n images within 1e-6 Å of the shortest length each get H(R)/n. Both give the same H(k) on the SCF k-grid. |
 | `def_projections` | no | lists of 1-based CWF indices. Each list must contain both spin partners of every orbital in it. |
 
 `model.lattice_vectors` is not used, because the lattice comes from the file. `openmx_cwf.py json`

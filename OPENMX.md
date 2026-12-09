@@ -38,13 +38,17 @@ OpenMX results can also be used without Wannierization, directly in the non-orth
 | `model.openmx.positions_unit` | `"ang"` (default), `"a.u."`, `"frac"` |
 | `model.openmx.fermi` | E_F in eV; if given, energies are shifted so that E_F = 0 |
 | `model.openmx.guiding` | `"AO"` (default), `"HO"`, `"MO"`; the spin operator is only built for AO |
+| `model.openmx.placement` | `"box"` (default): H(R) at the OpenMX box R; `"shortest"`: each H(R) at its shortest images R + N·t, weight 1/n for n equally short images |
 | `model.def_projections` | orbital lists (1-based) for atom projections; each must contain both spin partners |
 
 The lattice vectors are taken from the file (`model.lattice_vectors` is not needed).
 
 ## Conventions
 - `Hop(R)(i,j) = <w_i,0|H|w_j,R>`, stored column-major (`j*N+i`), Hartree; the lattice vectors are in Bohr.
-  H(k) = Σ_R e^{ik·R} Hop(R), R = n − (N−1)/2 per direction, no Wigner–Seitz weights.
+  H(k) = Σ_R e^{ik·R} Hop(R), R = n − (N−1)/2 per direction, no Wigner–Seitz weights (placement `"box"`).
+  With `"placement": "shortest"` every box R is moved to its shortest images R + N·t (N = box size,
+  t searched in [−2, 2]³, ties within 1e-6 Å), each with Hop(R)/n. Both placements agree on the
+  SCF k-grid and differ between its points.
 - Units are converted with OpenMX's own constants (27.2113845 eV/Ha, 0.529177249 Å/Bohr), so
   energies and distances match the OpenMX outputs exactly.
 - Spin (AO guiding): each atom block is [N orbitals ↑, the same N ↓] along the **global z** axis

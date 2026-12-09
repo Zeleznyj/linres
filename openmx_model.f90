@@ -16,6 +16,13 @@ module openmx_model_mod
 !Hop(R)(i,j) = <w_i,0|H|w_j,R> and H(k) = sum_R exp(i k.R) Hop(R), which is the
 !convention used in linres.
 !
+!Placement of the R vectors (model.openmx.placement):
+!   "box" (default): every Hop(R) at the R of the OpenMX box, as written by OpenMX.
+!   "shortest": every Hop(R) is moved to its shortest lattice images R + N.t
+!       (Wigner-Seitz placement, N = box size, t integer). If n images are
+!       equally short, each gets Hop(R)/n. Both placements give the same H(k)
+!       on the SCF k-grid; they differ between the grid points.
+!
 !Spin: with AO guiding functions the CWFs of each atom are ordered as
 ![N orbitals spin-up, the same N orbitals spin-down] with respect to the global
 !z axis of OpenMX. The spin operator is built from this per-atom block structure.
@@ -39,6 +46,7 @@ module openmx_model_mod
 !       all energies are shifted so that the Fermi level is at 0.
 !   model.openmx.guiding: "AO" (default), "HO" or "MO". Only used to decide
 !       whether the spin operator can be constructed.
+!   model.openmx.placement: "box" (default) or "shortest", see above.
 !--------------------------------------------------------------------------
 use mpi
 use generic_model
@@ -53,6 +61,10 @@ implicit none
 !lengths agree exactly with the OpenMX input and outputs
 real(dp), parameter, private :: hartree = 27.2113845_dp ![eV]
 real(dp), parameter, private :: bohr_omx = 0.529177249_dp ![Ang]
+!shortest-image placement: images R + N.t are searched for t in [-search,search]^3,
+!and images whose lengths differ by less than tie_tol count as equally short
+integer, parameter, private :: image_search = 2
+real(dp), parameter, private :: tie_tol = 1e-6_dp ![Ang]
 
 type, extends (gen_model) :: openmx_model
 
@@ -88,6 +100,7 @@ type, extends (gen_model) :: openmx_model
     character(len=:), allocatable :: hop_file
     character(len=:), allocatable :: guiding
     character(len=:), allocatable :: pos_unit
+    character(len=:), allocatable :: placement  !"box" or "shortest"
 
     type(projs_type) :: projs
     logical :: projs_defined = .false.
@@ -104,6 +117,7 @@ type, extends (gen_model) :: openmx_model
         procedure, private :: read_hop
         procedure, private :: bcast_data
         procedure, private :: setup_orbitals
+        procedure, private :: place_shortest_images
         procedure, private :: build_half_box
         procedure, private :: fourier_H0
 end type
@@ -148,6 +162,12 @@ subroutine read_openmx_input(self)
     if (.not. found) self%guiding = 'AO'
     if (self%guiding /= 'AO' .and. self%guiding /= 'HO' .and. self%guiding /= 'MO') then
         stop 'model.openmx.guiding must be "AO", "HO" or "MO"'
+    endif
+
+    call json%get('model.openmx.placement',self%placement,found)
+    if (.not. found) self%placement = 'box'
+    if (self%placement /= 'box' .and. self%placement /= 'shortest') then
+        stop 'model.openmx.placement must be "box" or "shortest"'
     endif
 
 end subroutine
@@ -226,7 +246,7 @@ subroutine read_hop(self)
     end do
     close(u)
 
-    if (any(mod(self%ncell,2) == 0)) then
+    if (any(mod(self%ncell,2) == 0) .and. self%placement == 'box') then
         write(*,*) 'WARNING: even number of cells in the .CWF.Hop R-box,', self%ncell
         write(*,*) '         the box is not symmetric around R=0; use an odd scf.Kgrid'
     endif
@@ -356,6 +376,8 @@ subroutine init(self)
 
     call self%setup_orbitals()
 
+    if (self%placement == 'shortest') call self%place_shortest_images()
+
     !Cartesian R vectors
     allocate(self%rcart(3,self%n_r))
     do i=1,self%n_r
@@ -383,6 +405,9 @@ subroutine init(self)
         write(*,*) '  CWFs:      ', self%n_orb
         write(*,*) '  CWFs/atom: ', self%num_cwfs
         write(*,*) '  R-box:     ', self%ncell, ' (', self%n_rh, ' R used after H(-R)=H(R)^+ )'
+        if (self%placement == 'shortest') then
+            write(*,*) '  placement: shortest images (', self%n_r, ' R vectors)'
+        endif
         write(*,*) '  f_type:    ', self%f_type
         write(*,*) '  guiding:   ', self%guiding
         write(*,*) '  E_F shift: ', self%fermi, ' eV'
@@ -409,22 +434,15 @@ subroutine build_half_box(self)
     !--------------------------------------------------------------------------
     class(openmx_model) :: self
 
-    integer :: i,j,nh,rank,ierr,pm,nopart,nn(3)
+    integer :: i,j,nh,rank,ierr,pm,nopart
     integer, allocatable :: partner(:)
     logical, allocatable :: keep(:)
     real(dp), allocatable :: w(:)
     real(dp) :: herr
 
     call mpi_comm_rank(mpi_comm_world,rank,ierr)
-    allocate(partner(self%n_r),keep(self%n_r),w(self%n_r))
-    !index of -R in the box (order of read_hop: n1 slowest, n3 fastest)
-    partner = 0
-    do i=1,self%n_r
-        nn = -self%rpts(:,i) + (self%ncell-1)/2
-        if (all(nn >= 0) .and. all(nn < self%ncell)) then
-            partner(i) = (nn(1)*self%ncell(2) + nn(2))*self%ncell(3) + nn(3) + 1
-        endif
-    end do
+    allocate(keep(self%n_r),w(self%n_r))
+    call find_partners(self%rpts,partner)
 
     herr = 0._dp
     nopart = 0
@@ -473,6 +491,106 @@ contains
             endif
         end do
     end function
+end subroutine
+
+subroutine find_partners(rpts,partner)
+    !--------------------------------------------------------------------------
+    !partner(i) = index j with rpts(:,j) = -rpts(:,i), or 0 if there is none.
+    !Uses a lookup table over the bounding box of the R vectors, so it works
+    !for the OpenMX box and for the shortest-image placement.
+    !--------------------------------------------------------------------------
+    integer, intent(in) :: rpts(:,:)
+    integer, allocatable, intent(out) :: partner(:)
+
+    integer :: i,lo(3),hi(3),m(3)
+    integer, allocatable :: lookup(:,:,:)
+
+    lo = minval(rpts,dim=2)
+    hi = maxval(rpts,dim=2)
+    allocate(lookup(lo(1):hi(1),lo(2):hi(2),lo(3):hi(3)))
+    lookup = 0
+    do i=1,size(rpts,2)
+        lookup(rpts(1,i),rpts(2,i),rpts(3,i)) = i
+    end do
+
+    allocate(partner(size(rpts,2)))
+    partner = 0
+    do i=1,size(rpts,2)
+        m = -rpts(:,i)
+        if (all(m >= lo) .and. all(m <= hi)) partner(i) = lookup(m(1),m(2),m(3))
+    end do
+end subroutine
+
+subroutine place_shortest_images(self)
+    !--------------------------------------------------------------------------
+    !Shortest-image placement: replaces every box vector R by its shortest
+    !images R + N.t (N = ncell); n equally short images each get H(R)/n.
+    !Replaces rpts, Hr and n_r. Must be called before rcart is built.
+    !--------------------------------------------------------------------------
+    class(openmx_model) :: self
+
+    integer :: i,j,c,n_new,n_img
+    integer :: images(3,(2*image_search+1)**3)
+    integer, allocatable :: new_rpts(:,:)
+    complex(dp), allocatable :: new_Hr(:,:,:)
+
+    !first pass: count the images
+    n_new = 0
+    do i=1,self%n_r
+        call shortest_images(self%rpts(:,i),self%ncell,self%latt_vecs,images,n_img)
+        n_new = n_new + n_img
+    end do
+
+    !second pass: fill the new arrays
+    allocate(new_rpts(3,n_new),new_Hr(n_new,self%n_orb,self%n_orb))
+    c = 0
+    do i=1,self%n_r
+        call shortest_images(self%rpts(:,i),self%ncell,self%latt_vecs,images,n_img)
+        do j=1,n_img
+            c = c + 1
+            new_rpts(:,c) = images(:,j)
+            new_Hr(c,:,:) = self%Hr(i,:,:) / dble(n_img)
+        end do
+    end do
+
+    call move_alloc(new_rpts,self%rpts)
+    call move_alloc(new_Hr,self%Hr)
+    self%n_r = n_new
+end subroutine
+
+subroutine shortest_images(r,ncell,latt_vecs,images,n_img)
+    !--------------------------------------------------------------------------
+    !The shortest vectors among r + ncell*t, t in [-image_search,image_search]^3
+    !(lattice coordinates). Lengths within tie_tol count as equal.
+    !--------------------------------------------------------------------------
+    integer, intent(in) :: r(3),ncell(3)
+    real(dp), intent(in) :: latt_vecs(3,3)
+    integer, intent(out) :: images(:,:)
+    integer, intent(out) :: n_img
+
+    integer :: t1,t2,t3,c,j
+    integer :: candidates(3,(2*image_search+1)**3)
+    real(dp) :: lengths((2*image_search+1)**3),shortest
+
+    c = 0
+    do t1=-image_search,image_search
+        do t2=-image_search,image_search
+            do t3=-image_search,image_search
+                c = c + 1
+                candidates(:,c) = r + ncell*[t1,t2,t3]
+                lengths(c) = norm2(matmul(latt_vecs,dble(candidates(:,c))))
+            end do
+        end do
+    end do
+
+    shortest = minval(lengths)
+    n_img = 0
+    do j=1,c
+        if (lengths(j) < shortest + tie_tol) then
+            n_img = n_img + 1
+            images(:,n_img) = candidates(:,j)
+        endif
+    end do
 end subroutine
 
 subroutine fourier_H0(self,k,nder,res)
