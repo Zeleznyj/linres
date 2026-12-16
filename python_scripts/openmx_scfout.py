@@ -6,7 +6,7 @@ Reads System.Name.scfout written by OpenMX 3.9 / 4.0 with `HS.fileout on`
 and writes System.pao.bin, read by openmx_pao_model.f90 (model_type
 "openmx_pao").
 
-Conventions (see docs/openmx/openmx_pao_model.md):
+Conventions (see the wiki page OpenMX_PAO_code):
   basis orbital i in cell R: phi_iR(r) = phi_i(r - tau_i - R)
   H_ij(R) = <phi_i0|H|phi_jR>, S_ij(R) = <phi_i0|phi_jR>,
   X^a_ij(R) = <phi_i0| r_a |phi_jR> (common origin),

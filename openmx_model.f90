@@ -21,7 +21,9 @@ module openmx_model_mod
 !   "shortest": every Hop(R) is moved to its shortest lattice images R + N.t
 !       (Wigner-Seitz placement, N = box size, t integer). If n images are
 !       equally short, each gets Hop(R)/n. Both placements give the same H(k)
-!       on the SCF k-grid; they differ between the grid points.
+!       on the SCF k-grid (odd scf.Kgrid); they differ between the grid points.
+!   This does not choose k-points (those are set by calculation.nk).
+!   Full explanation: wiki page openmx_model, section "Placement of H(R)".
 !
 !Spin: with AO guiding functions the CWFs of each atom are ordered as
 ![N orbitals spin-up, the same N orbitals spin-down] with respect to the global

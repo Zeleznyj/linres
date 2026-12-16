@@ -5,7 +5,7 @@ module openmx_pao_model_mod
 !
 !The model is read from System.pao.bin, written by
 !python_scripts/openmx_scfout.py from the OpenMX .scfout file
-!(see docs/openmx/openmx_pao_model.md for the file format and conventions).
+!(see the wiki page OpenMX_PAO_code for the file format and conventions).
 !
 !Conventions:
 !   basis orbital i in cell R: phi_iR(r) = phi_i(r - tau_i - R)

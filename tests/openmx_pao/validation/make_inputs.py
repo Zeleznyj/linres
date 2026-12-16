@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Inputs for the validation of openmx_pao against real OpenMX data (docs/openmx/openmx_pao_validation.md).
+"""Inputs for the validation of openmx_pao against real OpenMX data (wiki page OpenMX_PAO_validation).
 
   make_inputs.py cddf System.pao.bin --nk 40 --fwhm 0.2 --wmin 0.5 --wmax 6 --nw 12
       formulas 101, 102 (collinear run without SOC), to compare with OpenMX CDDF
