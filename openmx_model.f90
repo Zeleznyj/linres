@@ -248,9 +248,9 @@ subroutine read_hop(self)
     end do
     close(u)
 
-    if (any(mod(self%ncell,2) == 0) .and. self%placement == 'box') then
+    if (any(mod(self%ncell,2) == 0)) then
         write(*,*) 'WARNING: even number of cells in the .CWF.Hop R-box,', self%ncell
-        write(*,*) '         the box is not symmetric around R=0; use an odd scf.Kgrid'
+        write(*,*) '         OpenMX leaves some H(R) unfilled, H(k) is incomplete; use an odd scf.Kgrid'
     endif
 
 end subroutine
