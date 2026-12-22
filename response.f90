@@ -59,6 +59,7 @@ subroutine calculate_response(inp,model)
     type(quantity_spec_t) :: qs
     real(dp), allocatable :: err_est(:), diff_half(:)
     logical, allocatable :: drive(:)
+    integer(8) :: nk_eval
 
     times = 0_dp
 
@@ -110,6 +111,7 @@ subroutine calculate_response(inp,model)
     endif
 
     !integrate the linear response formular over k
+    nk_eval = product(int(inp%nk,8))
     if (inp%adaptive%on) then
         allocate(err_est(inp%n_params), diff_half(inp%n_params), drive(inp%n_params))
         do i=1,inp%n_params
@@ -117,7 +119,7 @@ subroutine calculate_response(inp,model)
         end do
         if (.not. any(drive)) stop 'calculation.adaptive.formulas contains none of the calculated formulas'
         call integrate_adaptive(func,inp%n_X*inp%n_params,inp%n_params,drive,inp%nk,latt_vecs, &
-            inp%adaptive,X,err_est,diff_half)
+            inp%adaptive,X,err_est,diff_half,nk_eval)
         if (rank == 0) call print_errors()
     else
         X = reshape(integrate_sum_1uc_para(func,inp%n_X*inp%n_params,inp%nk,latt_vecs,rank),&
@@ -137,11 +139,11 @@ subroutine calculate_response(inp,model)
 
     !prints the output
     if (rank == 0) then
-        write(*,*) 'total number of k-points', inp%nk(1)*inp%nk(2)*inp%nk(3)
+        write(*,*) 'total number of k-points', nk_eval
         write(*,*) 'number of processes', ntasks
         write(*,*) 'reading input took', t2-t1, 's'
         write(*,*) 'calculation took', t4-t3, 's'
-        write(*,*) 'time per 1 process and 1000 k points', (t4-t3) * ntasks / (inp%nk(1)*inp%nk(2)*inp%nk(3))
+        write(*,*) 'time per 1 process and 1000 k points', 1000 * (t4-t3) * ntasks / dble(nk_eval), 's'
         write(*,*) 
         write(*,*) 'Detailed timings:'
         write(*,*) 'velocity matrix elements (eigenbasis) took:', times(1,2)-times(1,1), 's'
@@ -318,6 +320,8 @@ subroutine calculate_response(inp,model)
             write(*,*)
             write(*,*) 'Convergence (relative to the largest component of each tensor):'
             write(*,*) '  estimate:  estimated error of the result; *: controls the refinement'
+            write(*,*) '             (assumes random signs of the local errors; the true error can be'
+            write(*,*) '             several times larger - check by lowering adaptive.tol)'
             write(*,*) '  nk - nk/2: difference between the uniform nk and nk/2 grids'
             write(*,'(A)') '  formula       Ef          gamma      omega  proj   estimate   nk - nk/2'
             do ip=1,inp%n_params

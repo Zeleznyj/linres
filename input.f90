@@ -97,9 +97,9 @@ end type
 !adaptive integration (calculation.adaptive), see k_adaptive
 type adaptive_type
     logical :: on = .false.
-    real(dp) :: tol = 3.0e-3_dp             !relative tolerance
+    real(dp) :: tol = 1.0e-3_dp             !relative tolerance
     integer :: max_level = 5                !refinement levels on top of the nk grid
-    real(dp) :: max_kpts = -1._dp           !limit for the number of k-points (<0: none)
+    real(dp) :: max_kpts = 0._dp            !limit for the number of k-points (0: 30 times the nk grid, <0: none)
     integer, allocatable :: formulas(:)     !formulas whose errors control the refinement
 end type
 

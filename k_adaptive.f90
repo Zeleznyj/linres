@@ -74,7 +74,7 @@ end type
 
 contains
 
-subroutine integrate_adaptive(func,nout,npar,drive,nk,latt_vecs,opt,I_out,err_est,diff_half)
+subroutine integrate_adaptive(func,nout,npar,drive,nk,latt_vecs,opt,I_out,err_est,diff_half,npts_tot)
     !--------------------------------------------------------------------------
     !Args:
     !   func: integrand, func(k,nout), as in integrate_sum_1uc_para
@@ -89,8 +89,10 @@ subroutine integrate_adaptive(func,nout,npar,drive,nk,latt_vecs,opt,I_out,err_es
     !   I_out: the integral on rank 0 and zero on the other ranks (so that the sum
     !       over ranks is the integral). No 1/(2 pi)^3 factor.
     !   err_est(npar): estimate of the relative error (statistical: assumes that the
-    !       remaining local errors have random signs)
+    !       remaining local errors have random signs; it is too small by a factor of a
+    !       few, or ~10 for a single isolated peak)
     !   diff_half(npar): relative difference of the uniform nk and nk/2 grids
+    !   npts_tot: number of evaluated k-points
     !--------------------------------------------------------------------------
     interface
         function func(k,n)
@@ -109,9 +111,12 @@ subroutine integrate_adaptive(func,nout,npar,drive,nk,latt_vecs,opt,I_out,err_es
     real(dp) :: rec_vecs(3,3), vol, tau, scale(npar), rest2(npar), r2(npar)
     real(dp), allocatable :: total(:), base(:), dsum(:), absint(:), abs1(:), err(:,:)
     integer(i8), allocatable :: jown(:), kids(:)
-    integer(i8) :: npts_tot, nj, nmark
+    integer(i8), intent(out) :: npts_tot
+    integer(i8) :: nj, nmark
     type(plan_t) :: plan, next
     integer :: rank, ierr, lev, p, nc
+    real(dp) :: max_kpts
+    logical :: limited
 
     call mpi_comm_rank(mpi_comm_world,rank,ierr)
     if (any(mod(nk,2) /= 0) .or. any(nk < 8)) then
@@ -120,6 +125,9 @@ subroutine integrate_adaptive(func,nout,npar,drive,nk,latt_vecs,opt,I_out,err_es
     endif
 
     call find_recvecs(latt_vecs,rec_vecs,vol)
+    max_kpts = opt%max_kpts
+    if (max_kpts == 0._dp) max_kpts = 30*product(dble(nk))
+    limited = .false.
     nc = nout/npar
     allocate(total(nout), base(nout), dsum(nout), absint(npar), abs1(npar))
     rest2 = 0._dp
@@ -155,7 +163,8 @@ subroutine integrate_adaptive(func,nout,npar,drive,nk,latt_vecs,opt,I_out,err_es
             call mark(jown,err,scale,drive,tau,plan%nf,plan%nc,nmark,kids)
             if (nmark == 0) exit
             call make_plan(next,plan%nf,.false.,kids)
-            if (opt%max_kpts < 0._dp .or. dble(npts_tot+next%npts) <= opt%max_kpts) exit
+            if (max_kpts < 0._dp .or. dble(npts_tot+next%npts) <= max_kpts) exit
+            limited = .true.
             tau = 1.3_dp*tau
         end do
 
@@ -178,6 +187,10 @@ subroutine integrate_adaptive(func,nout,npar,drive,nk,latt_vecs,opt,I_out,err_es
     if (rank == 0) then
         I_out = total
         write(*,*) 'total number of evaluated k-points', npts_tot
+        if (limited) then
+            write(*,*) 'WARNING: refinement was limited by adaptive.max_kpts, the tolerance is not reached.'
+            write(*,*) '  (Typical for tensors that vanish by symmetry: remove their formulas from adaptive.formulas)'
+        endif
     endif
 end subroutine
 
