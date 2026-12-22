@@ -24,7 +24,13 @@ call fixed_seed()
 call init_tests('optimized per-k routines vs reference')
 call test_ft(.true.)
 call test_ft(.false.)
-call test_all_formulas()
+call test_all_formulas([12,1,101,2,104,3,11,102,103],[-0.3_dp,0.2_dp])
+!only occupied -> empty pairs, also with all the bands empty (Ef = -9) or occupied (Ef = 9)
+call test_all_formulas([11],[0.2_dp])
+call test_all_formulas([101,11,103],[-0.3_dp,0.2_dp,0.9_dp])
+call test_all_formulas([11,104],[-9.0_dp])
+call test_all_formulas([11,102],[9.0_dp])
+call test_all_formulas([11,102],[9.0_dp,-9.0_dp,0.1_dp])
 call test_degenerate()
 call test_declarations()
 call test_spin('mulliken')
@@ -120,7 +126,9 @@ function cr(p,q) result(c)
     c = [p(2)*q(3)-p(3)*q(2), p(3)*q(1)-p(1)*q(3), p(1)*q(2)-p(2)*q(1)]
 end function
 
-subroutine test_all_formulas()
+subroutine test_all_formulas(formulas,Efs)
+    integer, intent(in) :: formulas(:)
+    real(dp), intent(in) :: Efs(:)
     integer, parameter :: n = 45, np = 2      !990 pairs, i.e. more than one block
     type(params_type) :: par
     real(dp) :: w(n), x1(n,n,3*np+3,2), eps, T, zc
@@ -144,7 +152,7 @@ subroutine test_all_formulas()
         v(:,:,i) = v(:,:,i) + transpose(conjg(v(:,:,i)))
     end do
     eps = 0.05_dp; T = 300._dp; zc = 1000._dp
-    call par%init([12,1,101,2,104,3,11,102,103],[-0.3_dp,0.2_dp],[0.01_dp,0.2_dp,1.0_dp],projs=[0,1],omegas=[0.4_dp,1.5_dp])
+    call par%init(formulas,Efs,[0.01_dp,0.2_dp,1.0_dp],projs=[0,1],omegas=[0.4_dp,1.5_dp])
     allocate(X(9,par%n_params))
     X = -1._dp
     call linres_eval_all(par,w,m1,v,3,eps,T,zc,X)

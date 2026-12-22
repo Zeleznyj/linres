@@ -24,7 +24,7 @@ module formulas_mod
 !   2. add a case with F_re and/or F_im to pair_formula, and/or a case with F_diag
 !      to diagonal_formula if there are terms with n = m
 !   3. add the plain double loop to tests/unit/reference_formulas.f90 and the
-!      formula number to the list in test_all_formulas (tests/unit/test_fast.f90);
+!      formula number to the first call of test_all_formulas (tests/unit/test_fast.f90);
 !      `make test` then compares the two
 !
 !diagonal_formula and pair_formula work on many pairs at once: n%E, m%E, F_re, ... are arrays and
@@ -63,6 +63,7 @@ integer, parameter :: KERNEL_BOLTZ2 = 2   ! boltzmann2_eval -> x(:,:,:)
 integer, parameter :: PAIRS_ALL       = 1  ! F(n,m) and F(m,n) are both evaluated
 integer, parameter :: PAIRS_SYMMETRIC = 2  ! F_re(m,n) = F_re(n,m) and F_im(m,n) = -F_im(n,m)
 integer, parameter :: PAIRS_OCC_EMPTY = 3  ! F(n,m) = 0 unless E_n <= Ef <= E_m
+                                           ! (other pairs are skipped if no formula in the run needs them)
 !parts of the matrix elements:
 integer, parameter :: PARTS_BOTH = 1       ! F_re and F_im
 integer, parameter :: PARTS_RE   = 2       ! F_im = 0

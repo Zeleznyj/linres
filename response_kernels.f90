@@ -42,6 +42,7 @@ subroutine linres_eval_all(par,w,mat1,mat2,n_op12,eps,T,zero_cutoff,X)
     !   the results are obtained by one matrix product: x = P^T W.
     !   This is done for blocks of nb pairs, which fit in cache, and separately for
     !   the real and imaginary parts (most formulas use only one of them).
+    !   Only the pairs that some of the formulas needs are included, see pair_range.
     !3. The results are distributed to the columns of X (1/gamma scaling, projections).
     !
     !For mat1 the Hermitian part is used; all the operators here are Hermitian.
@@ -70,7 +71,7 @@ subroutine linres_eval_all(par,w,mat1,mat2,n_op12,eps,T,zero_cutoff,X)
     type(bands_t) :: bn, bm
     real(dp), allocatable :: xs(:,:), xs_re(:,:), xs_im(:,:), P_re(:,:), P_im(:,:), W_re(:,:), W_im(:,:)
     integer :: pn(nb), pm(nb)
-    integer :: n_bands, n1, n, m, i, j, q, np, s, n_re, n_im
+    integer :: n_bands, n1, n, m, i, j, q, np, s, n_re, n_im, n_last, m_first
 
     call list_evaluations(par,eps,T,zero_cutoff,ev)
     if (size(ev) == 0) return
@@ -108,12 +109,13 @@ subroutine linres_eval_all(par,w,mat1,mat2,n_op12,eps,T,zero_cutoff,X)
     xs_re = 0._dp
     xs_im = 0._dp
     np = 0
-    do m=2,n_bands
-        do n=1,m-1
+    call pair_range(ev,w,n_last,m_first)
+    do m=m_first,n_bands
+        do n=1,min(m-1,n_last)
             np = np + 1
             pn(np) = n
             pm(np) = m
-            if (np == nb .or. (n == n_bands-1 .and. m == n_bands)) then
+            if (np == nb .or. (m == n_bands .and. n == min(m-1,n_last))) then
                 s = 0
                 do q=1,size(ev)
                     if (ev(q)%set /= s) then
@@ -189,6 +191,31 @@ subroutine list_evaluations(par,eps,T,zero_cutoff,ev)
         end do
     end do
     ev = ev(1:ne)
+end subroutine
+
+subroutine pair_range(ev,w,n_last,m_first)
+    !--------------------------------------------------------------------------
+    !The pairs n < m that contribute to at least one of the evaluations are among
+    !n <= n_last, m >= m_first. This follows from the declaration `pairs` of the
+    !formulas: with PAIRS_OCC_EMPTY only E_n <= Ef <= E_m contributes.
+    !--------------------------------------------------------------------------
+    type(eval_t), intent(in) :: ev(:)
+    real(dp), intent(in) :: w(:)
+    integer, intent(out) :: n_last, m_first
+
+    integer :: q
+
+    n_last = 0
+    m_first = size(w) + 1
+    do q=1,size(ev)
+        if (ev(q)%pairs == PAIRS_OCC_EMPTY) then
+            n_last = max(n_last, count(w <= ev(q)%p%Ef))
+            m_first = min(m_first, count(w < ev(q)%p%Ef) + 1)
+        else
+            n_last = size(w)
+            m_first = 1
+        endif
+    end do
 end subroutine
 
 subroutine select_bands(b,ind,b_sel)
