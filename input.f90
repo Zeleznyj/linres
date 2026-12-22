@@ -94,6 +94,15 @@ type k_resolved_type
 
 end type
 
+!adaptive integration (calculation.adaptive), see k_adaptive
+type adaptive_type
+    logical :: on = .false.
+    real(dp) :: tol = 3.0e-3_dp             !relative tolerance
+    integer :: max_level = 5                !refinement levels on top of the nk grid
+    real(dp) :: max_kpts = -1._dp           !limit for the number of k-points (<0: none)
+    integer, allocatable :: formulas(:)     !formulas whose errors control the refinement
+end type
+
 type input_type
     !These are variables that have to be specified as an input
     character(len=:), allocatable :: linres
@@ -105,6 +114,7 @@ type input_type
     real(dp) :: zero_cutoff
     type(params_type) :: params
     type(k_resolved_type) :: k_resolved_input
+    type(adaptive_type) :: adaptive
 
     !these variables are derived from the previous variables and 
     !don't have to be specified as an input
@@ -448,6 +458,25 @@ subroutine read_input(inp)
 
     call json%get('calculation.zero_cutoff',inp%zero_cutoff,found)
     if (.not. found) inp%zero_cutoff = 1000
+
+    !adaptive integration
+    call json%info('calculation.adaptive',found=inp%adaptive%on)
+    if (inp%adaptive%on) then
+        call json%get('calculation.adaptive.tol',gam,found)
+        if (found) inp%adaptive%tol = gam
+        if (inp%adaptive%tol <= 0._dp) stop 'adaptive.tol must be positive'
+        call json%get('calculation.adaptive.max_level',nk2,found)
+        if (found) inp%adaptive%max_level = nk2
+        call json%get('calculation.adaptive.max_kpts',gam,found)
+        if (found) inp%adaptive%max_kpts = gam
+        call json%get('calculation.adaptive.formulas',inp%adaptive%formulas,found)
+        if (.not. found) then
+            !default: the interband formulas. For the Fermi surface ones refinement does
+            !not converge faster than the uniform grid.
+            inp%adaptive%formulas = pack(formulas,formulas == 11 .or. formulas == 12 .or. formulas > 100)
+            if (size(inp%adaptive%formulas) == 0) inp%adaptive%formulas = formulas
+        endif
+    endif
 
     call inp%def_derived_vars()
     call inp%test()

@@ -9,6 +9,7 @@ use constants
 use input, only: input_type, write_input, read_projs, get_tensor_rank, projs_type
 use eval_k, only: response_k
 use k_integrate, only: cross_product,integrate_sum_1uc_para,integrate_sum_1uc_boundaries
+use k_adaptive, only: integrate_adaptive
 use generic_model, only: gen_model
 use openmx_pao_model_mod, only: openmx_pao_model
 use quantity_specs, only: quantity_unit_factor, quantity_output_label, get_quantity_spec, quantity_spec_t
@@ -56,6 +57,8 @@ subroutine calculate_response(inp,model)
     real(dp), allocatable :: X2(:,:),X3(:,:,:),X4(:,:,:,:)
     real(dp) :: tmp_out(3)
     type(quantity_spec_t) :: qs
+    real(dp), allocatable :: err_est(:), diff_half(:)
+    logical, allocatable :: drive(:)
 
     times = 0_dp
 
@@ -107,8 +110,19 @@ subroutine calculate_response(inp,model)
     endif
 
     !integrate the linear response formular over k
-    X = reshape(integrate_sum_1uc_para(func,inp%n_X*inp%n_params,inp%nk,latt_vecs,rank),&
-        [inp%n_X,inp%n_params])
+    if (inp%adaptive%on) then
+        allocate(err_est(inp%n_params), diff_half(inp%n_params), drive(inp%n_params))
+        do i=1,inp%n_params
+            drive(i) = any(inp%adaptive%formulas == inp%params%formula(i))
+        end do
+        if (.not. any(drive)) stop 'calculation.adaptive.formulas contains none of the calculated formulas'
+        call integrate_adaptive(func,inp%n_X*inp%n_params,inp%n_params,drive,inp%nk,latt_vecs, &
+            inp%adaptive,X,err_est,diff_half)
+        if (rank == 0) call print_errors()
+    else
+        X = reshape(integrate_sum_1uc_para(func,inp%n_X*inp%n_params,inp%nk,latt_vecs,rank),&
+            [inp%n_X,inp%n_params])
+    endif
     vol = dot_product(latt_vecs(:,1),cross_product(latt_vecs(:,2),latt_vecs(:,3)))
     
     f = get_unit_conversion_factor(inp,model)
@@ -298,6 +312,21 @@ subroutine calculate_response(inp,model)
 
 
     contains 
+
+        subroutine print_errors()
+            integer :: ip, v(5)
+            write(*,*)
+            write(*,*) 'Convergence (relative to the largest component of each tensor):'
+            write(*,*) '  estimate:  estimated error of the result; *: controls the refinement'
+            write(*,*) '  nk - nk/2: difference between the uniform nk and nk/2 grids'
+            write(*,'(A)') '  formula       Ef          gamma      omega  proj   estimate   nk - nk/2'
+            do ip=1,inp%n_params
+                v = inp%params%get(ip)
+                write(*,'(I8,1X,A1,F11.5,ES13.4,F11.5,I6,2ES11.1)') inp%params%formulas(v(1)), merge('*',' ',drive(ip)), &
+                    inp%params%Efs(v(2)), inp%params%gammas(v(3)), inp%params%omegas(v(5)), inp%params%projs(v(4)), &
+                    err_est(ip), diff_half(ip)
+            end do
+        end subroutine
 
         !this is a wrapper for the response_k function so that this function can be sent to k_integrate
         function func(k,n)
