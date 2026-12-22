@@ -4,10 +4,9 @@ use input
 use generic_model
 use funcs, only: rotate_matrix_vector_axis, rotate_band_tensor
 use eval_k_helpers, only: eigen, mat_ele, tic, toc
-use response_kernels, only: linres_eval, boltzmann2_eval, spectral_function
+use response_kernels, only: linres_eval_all, boltzmann2_eval, spectral_function
 use quantity_ops, only: response_quantity, make_quantity
-use formula_specs, only: get_formula_spec, formula_spec_t, &
-    GAMMA_INV, GAMMA_INV2, GAMMA_OMEGA, GAMMA_PER
+use formula_specs, only: get_formula_spec, formula_spec_t, GAMMA_INV2
 implicit none
 private
 public :: eigen, mat_ele, response_k
@@ -56,11 +55,9 @@ subroutine response_k(k,model,inp,X,times)
     integer :: n_wann
     integer :: n_op1,n_op12
     integer :: i,j,l,l2,itr_omg
-    real(dp), allocatable :: Xlinres(:,:)
     real(dp), allocatable :: Xboltz2(:,:,:)
-    integer :: var(5),formula,gam_l,omg_l, tmp(5)
-    real(dp) :: gam,Ef,omg
-    logical, allocatable :: calculated(:)
+    integer :: formula, tmp(5)
+    real(dp) :: Ef
     class(response_quantity), allocatable :: quant
     type(formula_spec_t) :: fs
     logical :: need_curv
@@ -109,10 +106,7 @@ subroutine response_k(k,model,inp,X,times)
 
     allocate(op1_ele(n_wann,n_wann,n_op1))
     allocate(X(inp%n_X,inp%n_params))
-    allocate(Xlinres(inp%n_op1,3))
     allocate(Xboltz2(inp%n_op1,3,3))
-    allocate(calculated(inp%n_params))
-    calculated = .false.
     X = 0_dp
 
     !construct the first operator op1_ele (polymorphic dispatch on the quantity)
@@ -123,48 +117,17 @@ subroutine response_k(k,model,inp,X,times)
 
     call tic(times,5)
 
-    !a loop over all the formulas
-    do l=1,inp%n_params
-        var = inp%params%get(l)
-        formula = inp%params%formulas(var(1))
-        !formula = inp%params%formula(l)
-        Ef = inp%params%Efs(var(2))
-        !Ef = inp%params%Ef(l)
-        gam_l = var(3)
-        gam = inp%params%gammas(gam_l)
-        !gam = inp%params%gamma(l)
-        omg_l = var(5)
-        omg = inp%params%omegas(omg_l)
+    !first order formulas: all parameters together
+    call linres_eval_all(inp%params,w,op1_ele,vk_ele,n_op12,inp%eps,inp%T,inp%zero_cutoff,X)
 
-        !calculate only if this hasn't been previously calculated
-        if (calculated(l)) cycle
-        
-        !the gamma-scaling / distribution strategy is selected from the formula registry
+    !second order formulas: gamma dependence is 1/Gamma^2 (not included in the
+    !eval function), so evaluate once per formula and Fermi level and distribute
+    do l=1,inp%params%n_formulas
+        formula = inp%params%formulas(l)
         fs = get_formula_spec(formula)
-        select case (fs%gamma_kind)
-
-        !gamma dependence is 1/Gamma: evaluate once at this gamma and distribute
-        !(scaled) over all gammas
-        case (GAMMA_INV)
-            if (fs%needs_eps) then
-                Xlinres(:,:) = linres_eval(gam,Ef,w,op1_ele,vk_ele,formula,inp%zero_cutoff,eps=inp%eps)
-            else if (fs%needs_T) then
-                Xlinres(:,:) = linres_eval(gam,Ef,w,op1_ele,vk_ele,formula,inp%zero_cutoff,T=inp%T)
-            endif
-            do i=1,inp%params%n_gammas
-                !All the projections are calculated together so these have to be properly distributed
-                do j=1,inp%params%n_projs
-                    do itr_omg = 1, inp%params%n_omegas
-                        tmp=[var(1),var(2),i,j,itr_omg]
-                        l2 = inp%params%get_r(tmp)
-                        X(:,l2) = reshape(Xlinres((j-1)*3+1:(j-1)*3+n_op12,:),[inp%n_X]) * gam / inp%params%gammas(i)
-                        calculated(l2) = .true.
-                    end do
-                end do
-            end do
-
-        !gamma dependence is 1/Gamma^2 (the gamma factor is not included in the eval function)
-        case (GAMMA_INV2)
+        if (fs%gamma_kind /= GAMMA_INV2) cycle
+        do l2=1,inp%params%n_Efs
+            Ef = inp%params%Efs(l2)
             if (fs%needs_curvature) then
                 Xboltz2 = boltzmann2_eval(Ef,w,op1_ele,vk_ele,inp%T,formula,curv)
             else
@@ -174,37 +137,13 @@ subroutine response_k(k,model,inp,X,times)
                 !All the projections are calculated together so these have to be properly distributed
                 do j=1,inp%params%n_projs
                     do itr_omg = 1, inp%params%n_omegas
-                        tmp=[var(1),var(2),i,j,itr_omg]
-                        l2 = inp%params%get_r(tmp)
-                        X(:,l2) = reshape(Xboltz2((j-1)*3+1:(j-1)*3+n_op12,:,:),[inp%n_X]) / inp%params%gammas(i)**2
-                        calculated(l2) = .true.
+                        tmp = [l,l2,i,j,itr_omg]
+                        X(:,inp%params%get_r(tmp)) = &
+                            reshape(Xboltz2((j-1)*3+1:(j-1)*3+n_op12,:,:),[inp%n_X]) / inp%params%gammas(i)**2
                     end do
                 end do
             end do
-
-        !frequency dependent: no gamma reuse, distribute over projections
-        case (GAMMA_OMEGA)
-            Xlinres(:,:) = linres_eval(gam,Ef,w,op1_ele,vk_ele,formula,inp%zero_cutoff,inp%eps,omega=omg)
-            do j=1,inp%params%n_projs
-                tmp=[var(1),var(2),var(3),j,var(5)]
-                l2 = inp%params%get_r(tmp)
-                X(:,l2) = reshape(Xlinres((j-1)*3+1:(j-1)*3+n_op12,:),[inp%n_X])
-                calculated(l2) = .true.
-            end do
-
-        !other formulas need to be calculated separately for each gamma
-        case default
-            Xlinres(:,:) = linres_eval(gam,Ef,w,op1_ele,vk_ele,formula,inp%zero_cutoff,inp%eps)
-            do j=1,inp%params%n_projs
-                do itr_omg = 1, inp%params%n_omegas
-                    tmp=[var(1),var(2),var(3),j,itr_omg]
-                    l2 = inp%params%get_r(tmp)
-                    X(:,l2) = reshape(Xlinres((j-1)*3+1:(j-1)*3+n_op12,:),[inp%n_X])
-                    calculated(l2) = .true.
-                end do
-            end do
-        end select
-        
+        end do
     end do
 
     call toc(times,5)
