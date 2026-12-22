@@ -6,13 +6,13 @@ Usage (from anywhere):
 
 e.g. from tests/:
 
-    python3 check_results/check_results.py test_run out_ref_0.5.0
+    python3 check_results/check_results.py test_run out_ref_0.7.0
 
 Materials missing from either directory are skipped.
 
 Requires numpy and xarray. Without installing anything, uv can provide them:
 
-    uv run --with numpy --with xarray python3 check_results/check_results.py test_run out_ref_0.5.0
+    uv run --with numpy --with xarray python3 check_results/check_results.py test_run out_ref_0.7.0
 
 Exit status is 0 if all checks pass and 1 otherwise.
 """
