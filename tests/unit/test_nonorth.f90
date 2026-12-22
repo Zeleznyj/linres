@@ -195,9 +195,10 @@ subroutine origin_independence()
     call mm%velocity_ele(k, w0, C0, va)
     dd = [0.7_dp, -1.3_dp, 2.1_dp]
     do aa = 1, 3
-        mm%Yh(:,(aa-1)*nff*nff+1:aa*nff*nff) = mm%Yh(:,(aa-1)*nff*nff+1:aa*nff*nff) + dd(aa)*mm%Sh
+        mm%ftY%Q((aa-1)*nff*nff+1:aa*nff*nff,:) = mm%ftY%Q((aa-1)*nff*nff+1:aa*nff*nff,:) + dd(aa)*mm%ftS%Q
     end do
     mm%c_valid = .false.
+    mm%ftY%valid1 = .false.
     call mm%diagonalize(k, w0, C0)
     call mm%velocity_ele(k, w0, C0, vb)
     do aa = 1, 3

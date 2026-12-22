@@ -16,6 +16,7 @@ use blas95
 use mpi
 use json_module
 use funcs, only: check_angl_mom_algebra
+use rspace_ft, only: rspace_ft_t
 
 implicit none
 
@@ -32,6 +33,13 @@ type, extends (gen_model) :: wann_model
     real(dp), allocatable :: pos(:,:)
     complex(dp), allocatable :: vr(:,:,:,:)
     complex(dp), allocatable :: smat_r(:,:,:,:)
+
+    !Fourier transforms of Hr, vr (f_type < 0) and smat_r (s_type = -1), set up
+    !at the first use, and H(k), dH/dk of the last k-point
+    type(rspace_ft_t) :: ftH, ftV, ftS
+    logical :: hk_valid = .false.
+    real(dp) :: hk_k(3)
+    complex(dp), allocatable :: hk_c(:,:,:,:)
 
     integer :: s_type
     real(dp) :: s_rot_angle, s_rot_axis(3)
@@ -53,6 +61,8 @@ type, extends (gen_model) :: wann_model
         procedure :: create_vk
         procedure :: create_vk_dk
         procedure :: def_projs
+        procedure, private :: update_hk
+        procedure, private :: gauge
         procedure, private :: read_nnkp
         procedure, private :: read_pos
         procedure, private :: create_vr
@@ -438,91 +448,104 @@ subroutine init(self)
 
 end subroutine
 
+subroutine build_ft(self,ft,M,nmat)
+    !--------------------------------------------------------------------------
+    !Sets up the Fourier transform of matrices M(n_r,n_wann,n_wann,nmat).
+    !M(k) is defined by the lower triangle of sum_R exp(ikR) M(R) / r_deg(R).
+    !--------------------------------------------------------------------------
+    class(wann_model), intent(in) :: self
+    type(rspace_ft_t), intent(inout) :: ft
+    complex(dp), intent(in) :: M(self%n_r,self%n_orb*self%n_orb*nmat)
+    integer, intent(in) :: nmat
+
+    complex(dp), allocatable :: Mw(:,:)
+    integer :: i
+
+    allocate(Mw(self%n_r,size(M,2)))
+    do i=1,size(M,2)
+        Mw(:,i) = M(:,i) / self%r_deg
+    end do
+    call ft%init(self%latt_vecs,self%rpts,Mw,nmat,lower=.true.)
+end subroutine
+
+subroutine update_hk(self,k)
+    !--------------------------------------------------------------------------
+    !H0(k) = sum_R exp(ikR) H(R) / r_deg(R) and its first derivatives, in one pass:
+    !hk_c(:,:,1,1) = H0, hk_c(:,:,1,1+a) = dH0/dk_a. Kept for the last k.
+    !--------------------------------------------------------------------------
+    class(wann_model) :: self
+    real(dp), intent(in) :: k(3)
+
+    if (self%hk_valid) then
+        if (all(k == self%hk_k)) return
+    endif
+    if (.not. self%ftH%ready()) call build_ft(self,self%ftH,self%Hr,1)
+    if (.not. allocated(self%hk_c)) allocate(self%hk_c(self%n_orb,self%n_orb,1,4))
+    call self%ftH%transform(k,1,self%hk_c)
+    self%hk_k = k
+    self%hk_valid = .true.
+end subroutine
+
+subroutine gauge(self,k,M)
+    !M_nm -> exp(ik.(r_m-r_n)) M_nm (f_type 1)
+    class(wann_model) :: self
+    real(dp), intent(in) :: k(3)
+    complex(dp), intent(inout) :: M(:,:)
+
+    complex(dp), allocatable :: ph(:)
+    integer :: m1
+
+    allocate(ph(self%n_orb))
+    do m1=1,self%n_orb
+        ph(m1) = exp(ii*dot_product(k,self%pos(:,m1)))
+    end do
+    do m1=1,self%n_orb
+        M(:,m1) = conjg(ph)*ph(m1)*M(:,m1)
+    end do
+end subroutine
+
 subroutine create_Hk(self,k,Hk)
     !--------------------------------------------------------------------------
     !Creates the k-dependent Hamiltonian at point k by Fourrier transforming Hr
     !
     !Description:
-    !   H_k(n,m) = sum_R exp(i*k*R)H_R(n,m)
-    !
-    !Notes:
-    !   !!!!Only the lower diagonal part of Hk is calculated!!!!
+    !   H_k(n,m) = sum_R exp(i*k*R) H_R(n,m) / r_deg(R)
+    !   for f_type 1 multiplied by exp(i*k*(r_m-r_n))
+    !   (the k-derivative needed by create_vk is evaluated in the same pass)
     !
     !Args:
-    !   r_deg: degeneracies of the Weigner-Seitz grid points 
-    !   rpts: Weigner-Seitz grid points
-    !   Hr: the Hamiltonian in the basis of Wannier functions
     !   k: k point
     !
     !Returns:
-    !   Hk: the lower diagonal part of Hk
+    !   Hk: the full Hermitian matrix
     !--------------------------------------------------------------------------
 
     class(wann_model) :: self
     real(dp), intent(in) :: k(3)
     complex(dp), allocatable, intent(out) :: Hk(:,:)
 
-    integer :: n_r !number of R points
-    integer :: n_wann
-    integer :: i,n,m
-    complex(dp), allocatable :: exps_vec(:)
-    real(dp) :: latt_vecs(3,3) !lattice vectors
-    real(dp) :: r(3)
-
-    n_r = size(self%Hr,1)
-    n_wann = self%n_orb
-
-    allocate(Hk(n_wann,n_wann))
-    Hk(:,:) = 0_dp
-
-    allocate(exps_vec(n_r))
-
-    latt_vecs = self%latt_vecs
-
-    !to speed up the calculation we first calculate exp(i*k*R) and then calculate the fourrier
-    !transform as a dot product
-    do i=1,self%n_r
-        !express R in cartesian coordinates in the units of Ang
-        r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3) 
-        !the conjugate is here becase dotc also contains a conjg and we dont want that
-        !has to be divided by r_deg, don't really know why
-        !exps_vec(i) = conjg(exp(ii*dot_product(r,k)) / self%r_deg(i))
-        exps_vec(i) = dconjg(exp(ii*dot(r,k)) / self%r_deg(i))
-    end do
-
-    !only the lower diagonal part is calculated
-    do m=1,n_wann
-        do n=m, n_wann
-            
-            if (self%f_type == 1) then
-                Hk(n,m) = exp(ii*dot(k,self%pos(:,m) - self%pos(:,n))) * dotc(exps_vec,self%Hr(:,n,m))
-            else 
-                Hk(n,m) =  dotc(exps_vec,self%Hr(:,n,m))
-            end if
-
-        end do
-    end do
+    call self%update_hk(k)
+    allocate(Hk(self%n_orb,self%n_orb))
+    Hk = self%hk_c(:,:,1,1)
+    if (self%f_type == 1) call self%gauge(k,Hk)
 
 end subroutine
 
 subroutine create_vk(self,k,vk,ind)
     !--------------------------------------------------------------------------
-    !Creates the velocity operator at point k as a derivative of Hk
+    !Creates the velocity operator at point k
     !
     !Description:
-    !   Very similar to how Hk is calculated
-    !   v_k(n,m) = 1/hbar * \partial(Hk)\partial(k) = 
-    !       = 1/hbar * sum_R exp(i*k*R)H_R(n,m) * i * R
-    !   When ind is present only the ind component of the velocity operator
-    !   is calculated otherwise all three components are calculated
+    !   f_type 0:  v = 1/hbar dH0/dk
+    !   f_type 2:  v_nm = 1/hbar ( dH0/dk_nm + i (r_m-r_n) H0_nm )
+    !   f_type 1:  as f_type 2, multiplied by exp(i*k*(r_m-r_n)), i.e. the
+    !       derivative of the f_type 1 Hamiltonian
+    !   f_type < 0: Fourrier transform of the commutator vr, see create_vr
     !
-    !Args: (needs output from read_Hr)
-    !   r_deg: Degeneracies of Weigner-Seitz grid points
-    !   rpts: Weigner-Seitz grid points
-    !   Hr: the Wannier Hamiltonian
-    !   k: k point 
-    !   ind (optional): when present, only this component of the v operator is 
-    !       returned
+    !Args:
+    !   k: k point
+    !   ind (optional): when present, only this component of the v operator is
+    !       returned (the others are zero)
     !
     !Returns:
     !   vk: the velocity operator at point k
@@ -533,208 +556,77 @@ subroutine create_vk(self,k,vk,ind)
     complex(dp), allocatable, intent(out) :: vk(:,:,:)
     integer, intent(in), optional :: ind
 
-    integer :: n_r
-    integer :: n_wann
-    integer :: i,j,n,m
-    complex(dp), allocatable :: exps_vec(:),exps_vec2(:)
-    real(dp) :: latt_vecs(3,3)
-    real(dp) :: r(3),rh(3)
+    integer :: j,n,m
+    complex(dp), allocatable :: res(:,:,:,:)
 
-    n_r = size(self%Hr,1)
-    n_wann = self%n_orb
-
-    allocate(vk(n_wann,n_wann,3))
-    vk(:,:,:) = 0_dp
-
-    latt_vecs = self%latt_vecs
+    allocate(vk(self%n_orb,self%n_orb,3))
 
     if (self%use_x) then
-
-        allocate(exps_vec(n_r))
-        do i = 1,n_r
-            r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3)
-            exps_vec(i) = dconjg(exp(ii*dot(r,k))  / self%r_deg(i))
-        end do
-        do j=1,3
-            if (present(ind)) then !if ind is present and j/=ind skip to the next cycle
-                if (ind /= j) cycle
-            endif
-            do m=1,n_wann
-                do n=m, n_wann
-                    vk(n,m,j) = dotc(exps_vec,self%vr(:,n,m,j))
-                end do
-            end do
-            !use the fact the vk must be Hermitian to find the lower part
-            do m=2,n_wann
-                do n=1,m-1
-                    vk(n,m,j) = dconjg(vk(m,n,j)) 
-                end do
-            end do
-        end do
-
+        if (.not. self%ftV%ready()) call build_ft(self,self%ftV,self%vr,3)
+        allocate(res(self%n_orb,self%n_orb,3,1))
+        call self%ftV%transform(k,0,res)
+        vk = res(:,:,:,1)
     else
-
-        if (self%f_type == 0) then
-
-            allocate(exps_vec(n_r))
-            !create the upper diagonal part of vk
-            do j=1,3
-                if (present(ind)) then !if ind is present and j/=ind skip to the next cycle
-                    if (ind /= j) cycle
-                endif
-                do i = 1,n_r
-                    r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3)
-                    exps_vec(i) = dconjg(exp(ii*dot(r,k)) * ii * r(j) / self%r_deg(i))
-                end do
-                do m=1,n_wann
-                    do n=m, n_wann
-                        vk(n,m,j) = dotc(exps_vec,self%Hr(:,n,m))
+        call self%update_hk(k)
+        do j=1,3
+            vk(:,:,j) = self%hk_c(:,:,1,1+j) / hbar
+            if (self%f_type == 1 .or. self%f_type == 2) then
+                do m=1,self%n_orb
+                    do n=1,self%n_orb
+                        vk(n,m,j) = vk(n,m,j) + ii*(self%pos(j,m)-self%pos(j,n))*self%hk_c(n,m,1,1) / hbar
                     end do
                 end do
-
-                !use the fact the vk must be Hermitian to find the lower part
-                do m=2,n_wann
-                    do n=1,m-1
-                        vk(n,m,j) = dconjg(vk(m,n,j)) 
-                    end do
-                end do
-            end do
-
-        else if (self%f_type == 1) then
-
-            allocate(exps_vec(n_r))
-            allocate(exps_vec2(n_r))
-            do j=1,3
-                if (present(ind)) then !if ind is present and j/=ind skip to the next cycle
-                    if (ind /= j) cycle
-                endif
-                do i = 1,n_r
-                    r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3)
-                    exps_vec(i) = dconjg(exp(ii*dot(r,k)) * ii * r(j) / self%r_deg(i))
-                    exps_vec2(i) = dconjg(exp(ii*dot(r,k)) / self%r_deg(i))
-                end do
-                do m=1,n_wann
-                    do n=m, n_wann
-                        rh = ( self%pos(:,m)-self%pos(:,n) )
-                        vk(n,m,j) = dotc(exps_vec,self%Hr(:,n,m)) * exp(ii*dot(k,rh)) + &
-                            dotc(exps_vec2,self%Hr(:,n,m)) * exp(ii*dot(k,rh)) * ii * rh(j)
-                    end do
-                end do
-
-                !use the fact the vk must be Hermitian to find the lower part
-                do m=2,n_wann
-                    do n=1,m-1
-                        vk(n,m,j) = dconjg(vk(m,n,j)) 
-                    end do
-                end do
-            end do
-
-        else if (self%f_type == 2) then
-
-            allocate(exps_vec(n_r))
-            allocate(exps_vec2(n_r))
-            do j=1,3
-                if (present(ind)) then !if ind is present and j/=ind skip to the next cycle
-                    if (ind /= j) cycle
-                endif
-                do i = 1,n_r
-                    r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3)
-                    exps_vec(i) = dconjg(exp(ii*dot(r,k)) * ii * r(j) / self%r_deg(i))
-                    exps_vec2(i) = dconjg(exp(ii*dot(r,k)) / self%r_deg(i))
-                end do
-                do m=1,n_wann
-                    do n=m, n_wann
-                        rh = ( self%pos(:,m)-self%pos(:,n) )
-                        vk(n,m,j) = dotc(exps_vec,self%Hr(:,n,m))  + &
-                            dotc(exps_vec2,self%Hr(:,n,m)) * ii * rh(j)
-                    end do
-                end do
-
-                !use the fact the vk must be Hermitian to find the lower part
-                do m=2,n_wann
-                    do n=1,m-1
-                        vk(n,m,j) = dconjg(vk(m,n,j)) 
-                    end do
-                end do
-            end do
-
-        end if
-
-        vk = vk / hbar
-
+            endif
+            if (self%f_type == 1) call self%gauge(k,vk(:,:,j))
+        end do
     end if
 
+    if (present(ind)) then
+        do j=1,3
+            if (j /= ind) vk(:,:,j) = 0._dp
+        end do
+    endif
 
 end subroutine
 
 subroutine create_vk_dk(self,k,vk_dk)
     !--------------------------------------------------------------------------
     !Calculates the derivative of vk with respect to k
-    !right now only f_type = 1 is implemented
+    !right now only f_type = 1 is implemented:
+    !   d2H = exp(ik.D) (d2H0 + i D_i dH0_j + i D_j dH0_i - D_i D_j H0), D = r_m-r_n
     !--------------------------------------------------------------------------
 
     class(wann_model) :: self
     real(dp), intent(in) :: k(3)
     complex(dp), allocatable, intent(out) :: vk_dk(:,:,:,:)
 
-    integer :: n_r
-    integer :: n_wann
-    integer :: i,j,n,m,r_i
-    complex(dp), allocatable :: exps_vec(:),exps_vec2(:),exps_vec3(:),exps_vec4(:)
-    real(dp) :: latt_vecs(3,3)
-    real(dp) :: r(3),rh(3)
-    complex(dp) :: expr,exprh
-
-    n_r = size(self%Hr,1)
-    n_wann = self%n_orb
-
-    allocate(vk_dk(n_wann,n_wann,3,3))
-    vk_dk(:,:,:,:) = 0_dp
-
-    latt_vecs = self%latt_vecs
+    integer, parameter :: ia(6) = [1,2,3,1,1,2], ib(6) = [1,2,3,2,3,3]
+    integer :: i,j,l,n,m
+    complex(dp), allocatable :: res(:,:,:,:)
+    real(dp) :: rh(3)
 
     if (self%f_type /= 1) then
         stop 'vk_dk implemented only for f_type = 1'
     endif
 
-    allocate(exps_vec(n_r))
-    allocate(exps_vec2(n_r))
-    allocate(exps_vec3(n_r))
-    allocate(exps_vec4(n_r))
+    if (.not. self%ftH%ready()) call build_ft(self,self%ftH,self%Hr,1)
+    allocate(res(self%n_orb,self%n_orb,1,10))
+    call self%ftH%transform(k,2,res)
 
-    do i=1,3
-        do j=1,3
-            do r_i=1,n_r
-                r = self%rpts(1,r_i) * latt_vecs(:,1) + self%rpts(2,r_i) * latt_vecs(:,2) + self%rpts(3,r_i) * latt_vecs(:,3)
-                expr = exp(ii*dot(r,k)) 
-
-                exps_vec(r_i) = dconjg(expr / self%r_deg(i))
-                exps_vec2(r_i) = dconjg(expr * r(i)  / self%r_deg(i))
-                exps_vec3(r_i) = dconjg(expr * r(j)  / self%r_deg(i))
-                exps_vec4(r_i) = dconjg(expr * r(i) * r(j) / self%r_deg(i))
+    allocate(vk_dk(self%n_orb,self%n_orb,3,3))
+    do l=1,6
+        i = ia(l)
+        j = ib(l)
+        do m=1,self%n_orb
+            do n=1,self%n_orb
+                rh = self%pos(:,m) - self%pos(:,n)
+                vk_dk(n,m,i,j) = ( res(n,m,1,4+l) + ii*rh(i)*res(n,m,1,1+j) &
+                    + ii*rh(j)*res(n,m,1,1+i) - rh(i)*rh(j)*res(n,m,1,1) ) / hbar**2
             end do
-            
-            do m=1,n_wann
-                do n=m, n_wann
-                    rh = ( self%pos(:,m)-self%pos(:,n) )
-                    exprh = exp(ii*dot(rh,k))
-                    vk_dk(n,m,i,j) =  - exprh * ( &
-                         rh(i) * rh(j) * dotc(exps_vec,self%Hr(:,n,m)) + &
-                         rh(j) * dotc(exps_vec2,self%Hr(:,n,m)) + &
-                         rh(i) * dotc(exps_vec3,self%Hr(:,n,m)) + &
-                         dotc(exps_vec4,self%Hr(:,n,m)))
-                 end do
-             end do
-             
-             do m=2,n_wann
-                 do n=1,m-1
-                     vk_dk(n,m,i,j) = dconjg(vk_dk(m,n,i,j)) 
-                 end do
-             end do
-         end do
+        end do
+        call self%gauge(k,vk_dk(:,:,i,j))
+        if (i /= j) vk_dk(:,:,j,i) = vk_dk(:,:,i,j)
     end do
-
-    vk_dk = vk_dk / hbar / hbar
 
 end subroutine
 
@@ -972,9 +864,7 @@ subroutine create_smat(self,k,smat,atom)
     type(projs_type) :: projs
     integer :: i,orb,n_wann,n,m,atom_index,n_orb,m_orb
     integer :: n_atoms_cache
-    real(dp) :: latt_vecs(3,3) !lattice vectors
-    real(dp) :: r(3)
-    complex(dp), allocatable :: exps_vec(:)
+    complex(dp), allocatable :: res(:,:,:,:)
     complex(dp), allocatable  :: smat_t(:,:,:),srot(:,:), I_mat(:,:)
 
     n_wann = self%n_orb
@@ -1097,49 +987,19 @@ subroutine create_smat(self,k,smat,atom)
 
         else if (self%s_type == -1) then
 
-            latt_vecs = self%latt_vecs
-
-            allocate(exps_vec(self%n_r))
-            !to speed up the calculation we first calculate exp(i*k*R) and then calculate the fourrier
-            !transform as a dot product
-            do i=1,self%n_r
-                !express R in cartesian coordinates in the units of Ang
-                r = self%rpts(1,i) * latt_vecs(:,1) + self%rpts(2,i) * latt_vecs(:,2) + self%rpts(3,i) * latt_vecs(:,3) 
-                !the conjugate is here becase dotc also contains a conjg and we dont want that
-                !has to be divided by r_deg, don't really know why
-                exps_vec(i) = conjg(exp(ii*dot_product(r,k)) / self%r_deg(i))
-            end do
-
+            if (.not. self%ftS%ready()) call build_ft(self,self%ftS,self%smat_r,3)
+            allocate(res(n_wann,n_wann,3,1))
+            call self%ftS%transform(k,0,res)
             do i = 1,3
+                if (self%f_type == 1) call self%gauge(k,res(:,:,i,1))
                 if ( atom_index == 0) then
-                    !only the lower diagonal part is calculated
-                    do m=1,n_wann
-                        do n=m, n_wann
-                            if (self%f_type == 1) then
-                                smat(n,m,i) = exp(ii*dot_product(k,self%pos(:,m) - self%pos(:,n))) * &
-                                    dotc(exps_vec,self%smat_r(:,n,m,i))
-                            else 
-                                smat(n,m,i) =  dotc(exps_vec,self%smat_r(:,n,m,i))
-                            end if
-
-                        end do
-                    end do
-                    do m=2,n_wann
-                        do n=1,m-1
-                            smat(n,m,i) = conjg(smat(m,n,i))
-                        end do
-                    end do
+                    smat(:,:,i) = res(:,:,i,1)
                 else
                     do m=1,projs%n_orbs(atom_index)
                         do n=1, projs%n_orbs(atom_index)
                             n_orb = projs%orbs(n,atom_index)
                             m_orb = projs%orbs(m,atom_index)
-                            if (self%f_type == 1) then
-                                smat(n_orb,m_orb,i) = exp(ii*dot_product(k,self%pos(:,m_orb) - self%pos(:,n_orb))) * &
-                                dotc(exps_vec,self%smat_r(:,n_orb,m_orb,i))
-                            else 
-                                smat(n_orb,m_orb,i) =  dotc(exps_vec,self%smat_r(:,n_orb,m_orb,i))
-                            end if
+                            smat(n_orb,m_orb,i) = res(n_orb,m_orb,i,1)
                         end do
                     end do
                 end if
