@@ -101,7 +101,10 @@ subroutine linres_eval_all(par,w,mat1,mat2,n_op12,eps,T,zero_cutoff,X)
     deallocate(P_re,W_re)
 
     !-------- n < m, in blocks of pairs --------
-    allocate(P_re(nb,n1*3), P_im(nb,n1*3), W_re(nb,n_re), W_im(nb,n_im))
+    !not larger than the number of pairs: for small systems, arrays with nb rows are mostly unused
+    !and large enough to be mapped and unmapped by the system at every k-point, which is slow
+    np = max(1,min(nb,n_bands*(n_bands-1)/2))
+    allocate(P_re(np,n1*3), P_im(np,n1*3), W_re(np,n_re), W_im(np,n_im))
     xs_re = 0._dp
     xs_im = 0._dp
     np = 0
