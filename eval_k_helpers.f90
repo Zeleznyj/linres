@@ -12,7 +12,7 @@ use mpi
 use constants
 implicit none
 private
-public :: eigen, mat_ele, tic, toc
+public :: eigen, mat_ele, mat_ele_vec, op_ele, tic, toc
 public :: geneigen, mat_ele_orb, sqrt_overlap, hartree_omx
 
 !Hartree in eV as defined in OpenMX (openmx_common.h); the penalty and
@@ -77,6 +77,84 @@ subroutine mat_ele(mat,evecs,ele)
     call zgemm('N','N',n_wann,n_wann,n_wann,(1.D0,0.D0),mat(:,:),n_wann,evecs(:,:),n_wann,(0.D0,0.D0),mat2(:,:),n_wann)
     call zgemm('C','N',n_wann,n_wann,n_wann,(1.D0,0.D0),evecs(:,:),n_wann,mat2(:,:),n_wann,(0.D0,0.D0),ele(:,:),n_wann)
 
+end subroutine
+
+subroutine mat_ele_vec(vec,evecs,ele)
+    !--------------------------------------------------------------------------
+    !mat_ele for the three components of a vector operator, with the first
+    !product done for all of them at once.
+    !--------------------------------------------------------------------------
+    complex(dp), intent(in), contiguous :: vec(:,:,:)
+    complex(dp), intent(in), contiguous :: evecs(:,:)
+    complex(dp), intent(out) :: ele(:,:,:)
+
+    integer :: n, nc, i
+    complex(dp), allocatable :: tmp(:,:,:)
+
+    n = size(vec,1)
+    nc = size(vec,3)
+    allocate(tmp(n,n,nc))
+    call zgemm('C','N',n,n*nc,n,(1.D0,0.D0),evecs,n,vec,n,(0.D0,0.D0),tmp,n)
+    do i=1,nc
+        call zgemm('N','N',n,n,n,(1.D0,0.D0),tmp(1,1,i),n,evecs,n,(0.D0,0.D0),ele(:,:,i),n)
+    end do
+end subroutine
+
+subroutine op_ele(mat,evecs,ele)
+    !--------------------------------------------------------------------------
+    !Same as mat_ele, for operators that are usually sparse, such as spin in an
+    !orthogonal basis (one or two nonzeros per row) or its projection on an atom
+    !(most rows are zero). Falls back to mat_ele for a dense matrix.
+    !--------------------------------------------------------------------------
+    complex(dp), intent(in) :: mat(:,:)
+    complex(dp), intent(in) :: evecs(:,:)
+    complex(dp), intent(out) :: ele(:,:)
+
+    integer :: n, i, j, l, nrow
+    integer, allocatable :: nz(:), row(:), col(:,:)
+    integer, parameter :: max_nz = 4
+    complex(dp), allocatable :: Cr(:,:), T(:,:)
+    complex(dp) :: x
+
+    n = size(mat,1)
+    allocate(nz(n), row(n), col(max_nz,n))
+    nz = 0
+    do j=1,n
+        do i=1,n
+            if (mat(i,j) /= (0._dp,0._dp)) then
+                if (nz(i) == max_nz) then
+                    call mat_ele(mat,evecs,ele)
+                    return
+                endif
+                nz(i) = nz(i) + 1
+                col(nz(i),i) = j
+            endif
+        end do
+    end do
+
+    nrow = 0
+    do i=1,n
+        if (nz(i) == 0) cycle
+        nrow = nrow + 1
+        row(nrow) = i
+    end do
+    if (nrow == 0) then
+        ele = (0._dp,0._dp)
+        return
+    endif
+
+    allocate(Cr(nrow,n), T(nrow,n))
+    do j=1,n
+        do l=1,nrow
+            Cr(l,j) = evecs(row(l),j)
+            x = (0._dp,0._dp)
+            do i=1,nz(row(l))
+                x = x + mat(row(l),col(i,row(l)))*evecs(col(i,row(l)),j)
+            end do
+            T(l,j) = x
+        end do
+    end do
+    call zgemm('C','N',n,n,nrow,(1.D0,0.D0),Cr,nrow,T,nrow,(0.D0,0.D0),ele(:,:),n)
 end subroutine
 
 subroutine geneigen(H,S_orb,s_cut,method,w,C,n_penalized,n_decoupled,decoupled,s_min,U,s,fallback)

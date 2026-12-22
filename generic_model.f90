@@ -1,6 +1,6 @@
 module generic_model
 use input, only: read_structure
-use eval_k_helpers, only: eigen, mat_ele, tic, toc
+use eval_k_helpers, only: eigen, mat_ele, mat_ele_vec, op_ele, tic, toc
 
 integer, parameter,private :: dp=kind(0.d0)
 
@@ -21,6 +21,7 @@ type, abstract :: gen_model
         procedure :: create_lmat
         procedure :: diagonalize
         procedure :: velocity_ele
+        procedure :: spin_ele
         procedure :: band_curvature
         procedure :: report
 end type
@@ -152,11 +153,38 @@ contains
         complex(dp), intent(out) :: v_ele(:,:,:)
 
         complex(dp), allocatable :: vk(:,:,:)
-        integer :: i
 
         call self%create_vk(k,vk)
+        call mat_ele_vec(vk,evecs,v_ele)
+    end subroutine
+
+    subroutine spin_ele(self,k,evecs,s_ele,atom)
+        !--------------------------------------------------------------------------
+        !Matrix elements of the spin operator in the eigenbasis.
+        !
+        !Default implementation: s_ele(:,:,a) = evecs^dagger create_smat(:,:,a) evecs,
+        !using the sparsity of the spin operator where there is one.
+        !
+        !Args:
+        !   k: the k-point
+        !   evecs: eigenvectors at k (columns), as returned by diagonalize
+        !   atom (optional): projection, as in create_smat
+        !
+        !Returns:
+        !   s_ele(n,m,a): <n|sigma_a|m>, shape (n,n,3), not rotated
+        !--------------------------------------------------------------------------
+        class(gen_model) :: self
+        real(dp), intent(in) :: k(3)
+        complex(dp), intent(in) :: evecs(:,:)
+        complex(dp), intent(out) :: s_ele(:,:,:)
+        integer, optional, intent(in) :: atom
+
+        complex(dp), allocatable :: smat(:,:,:)
+        integer :: i
+
+        call self%create_smat(k,smat,atom)
         do i=1,3
-            call mat_ele(vk(:,:,i),evecs,v_ele(:,:,i))
+            call op_ele(smat(:,:,i),evecs,s_ele(:,:,i))
         end do
     end subroutine
 
@@ -184,29 +212,33 @@ contains
         complex(dp), intent(in) :: evecs(:,:), v_ele(:,:,:)
         real(dp), intent(out) :: curv(:,:,:)
 
-        complex(dp), allocatable :: vk_dk(:,:,:,:), vdk_ele(:,:)
+        complex(dp), allocatable :: vk_dk(:,:,:,:), tmp(:,:)
         real(dp) :: machine_eps
         integer :: n, m, j, l, n_wann
 
         n_wann = size(w)
         machine_eps = epsilon(machine_eps)
-        allocate(vdk_ele(n_wann,n_wann))
+        allocate(tmp(n_wann,n_wann))
 
         call self%create_vk_dk(k,vk_dk)
 
+        !curv is symmetric in j,l and only the diagonal of vdk_ele is needed
         do l=1,3
-            do j=1,3
-                call mat_ele(vk_dk(:,:,j,l),evecs,vdk_ele)
+            do j=1,l
+                call zgemm('N','N',n_wann,n_wann,n_wann,(1.0d0,0.0d0),vk_dk(1,1,j,l),n_wann, &
+                    evecs,n_wann,(0.0d0,0.0d0),tmp,n_wann)
                 do n=1,n_wann
-                    curv(n,j,l) = dble(vdk_ele(n,n))
+                    curv(n,j,l) = dble(dot_product(evecs(:,n),tmp(:,n)))
                     do m=1,n_wann
                         if (n /= m) then
                             !we have to get rid of degenerate states, otherwise this would diverge
                             if ( abs(w(n)-w(m)) / abs(w(n)+w(m)) > 1000 * machine_eps ) then
-                                curv(n,j,l) = curv(n,j,l) + 2 * dble(v_ele(n,m,j)*v_ele(m,n,l)) / (w(n)-w(m))
+                                !v_ele(n,m,j)*v_ele(m,n,l) for Hermitian v
+                                curv(n,j,l) = curv(n,j,l) + 2 * dble(conjg(v_ele(m,n,j))*v_ele(m,n,l)) / (w(n)-w(m))
                             end if
                         end if
                     end do
+                    curv(n,l,j) = curv(n,j,l)
                 end do
             end do
         end do

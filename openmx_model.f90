@@ -56,6 +56,7 @@ use constants
 use input, only: parse_input, json_get_matrix, projs_type
 use blas95
 use json_module
+use rspace_ft, only: rspace_ft_t
 
 implicit none
 
@@ -79,12 +80,9 @@ type, extends (gen_model) :: openmx_model
     complex(dp), allocatable :: Hr(:,:,:)   !Hr(r,n,m) = <n0|H|mR> in eV (only during init)
     real(dp) :: latt_vecs(3,3)              !lattice vectors as columns, Ang
 
-    !half R-box used for the Fourier transforms: R = 0 and one R of each (R,-R) pair,
-    !Hh(r,n,m) = w_r * H_nm(R_r) with w = 1/2 for R = 0, so that
-    !H(k) = X + X^dagger with X = sum_r exp(ikR_r) Hh(r)
+    !Fourier transform of H (keeps one R of each (R,-R) pair, see rspace_ft)
     integer :: n_rh
-    real(dp), allocatable :: rcart_h(:,:)
-    complex(dp), allocatable :: Hh(:,:,:)
+    type(rspace_ft_t) :: ft
 
     !cache of H0(k) = sum_R exp(ikR) H(R) and dH0/dk_j for the last k
     logical :: cache_valid = .false.
@@ -440,6 +438,8 @@ subroutine build_half_box(self)
     integer, allocatable :: partner(:)
     logical, allocatable :: keep(:)
     real(dp), allocatable :: w(:)
+    complex(dp), allocatable :: Hh(:,:)
+    integer, allocatable :: rpts_h(:,:)
     real(dp) :: herr
 
     call mpi_comm_rank(mpi_comm_world,rank,ierr)
@@ -469,15 +469,16 @@ subroutine build_half_box(self)
 
     nh = count(keep)
     self%n_rh = nh
-    allocate(self%Hh(nh,self%n_orb,self%n_orb), self%rcart_h(3,nh))
+    allocate(Hh(nh,self%n_orb**2), rpts_h(3,nh))
     j = 0
     do i=1,self%n_r
         if (.not. keep(i)) cycle
         j = j + 1
-        self%Hh(j,:,:) = w(i) * self%Hr(i,:,:)
-        self%rcart_h(:,j) = self%rcart(:,i)
+        Hh(j,:) = w(i) * reshape(self%Hr(i,:,:),[self%n_orb**2])
+        rpts_h(:,j) = self%rpts(:,i)
     end do
     deallocate(self%Hr)
+    call self%ft%init(self%latt_vecs,rpts_h,Hh,1,lower=.false.)
     allocate(self%cache_H0(self%n_orb,self%n_orb), self%cache_dH0(self%n_orb,self%n_orb,3))
     self%cache_valid = .false.
 
@@ -600,41 +601,17 @@ subroutine fourier_H0(self,k,nder,res)
     !res(:,:,1)   = H0(k) = sum_R exp(ikR) H(R)
     !res(:,:,1+j) = dH0/dk_j,                               j=1..3 (nder >= 1)
     !res(:,:,4+l) = d2H0/dk_a dk_b, l over (11,22,33,12,13,23)    (nder >= 2)
-    !all as full Hermitian matrices, in one pass over Hh (a single zgemm)
+    !all as full Hermitian matrices
     !--------------------------------------------------------------------------
     class(openmx_model) :: self
     real(dp), intent(in) :: k(3)
     integer, intent(in) :: nder
-    complex(dp), intent(out) :: res(:,:,:)
+    complex(dp), intent(out), contiguous, target :: res(:,:,:)
 
-    integer :: nc,i,j,l,n
-    integer, parameter :: ia(6) = [1,2,3,1,1,2], ib(6) = [1,2,3,2,3,3]
-    complex(dp), allocatable :: P(:,:), C(:,:,:)
-    complex(dp) :: e
-    real(dp) :: r(3)
+    complex(dp), pointer :: r4(:,:,:,:)
 
-    n = self%n_orb
-    nc = 1
-    if (nder >= 1) nc = 4
-    if (nder >= 2) nc = 10
-    allocate(P(self%n_rh,nc), C(n,n,nc))
-    do i=1,self%n_rh
-        r = self%rcart_h(:,i)
-        e = exp(ii*dot_product(k,r))
-        P(i,1) = e
-        if (nder >= 1) P(i,2:4) = ii*r*e
-        if (nder >= 2) then
-            do l=1,6
-                P(i,4+l) = -r(ia(l))*r(ib(l))*e
-            end do
-        endif
-    end do
-    !C(nm,c) = sum_r Hh(r,nm) P(r,c)
-    call zgemm('T','N',n*n,nc,self%n_rh,(1._dp,0._dp),self%Hh,self%n_rh,P,self%n_rh, &
-        (0._dp,0._dp),C,n*n)
-    do l=1,nc
-        res(:,:,l) = C(:,:,l) + transpose(conjg(C(:,:,l)))
-    end do
+    r4(1:self%n_orb,1:self%n_orb,1:1,1:size(res,3)) => res
+    call self%ft%transform(k,nder,r4)
 end subroutine
 
 subroutine update_cache(self,k)

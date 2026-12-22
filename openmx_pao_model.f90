@@ -49,6 +49,7 @@ use constants
 use input, only: parse_input, projs_type
 use eval_k_helpers, only: geneigen, mat_ele, mat_ele_orb, sqrt_overlap, tic, toc
 use json_module
+use rspace_ft, only: rspace_ft_t
 
 implicit none
 
@@ -71,13 +72,11 @@ type, extends (gen_model) :: openmx_pao_model
     real(dp) :: fermi, fermi_file, s_cut
     character(len=:), allocatable :: pao_file, v_type, projection, eig_method
 
-    !half R-box (R = 0 with weight 1/2 and one R of each (R,-R) pair):
-    !M(k) = X + X^dagger, X = sum_r exp(ikR_r) Mh(r)
+    !Fourier transforms (one R of each (R,-R) pair is kept, see rspace_ft)
     integer :: n_rh
-    real(dp), allocatable :: rcart_h(:,:)
-    complex(dp), allocatable :: Hh(:,:)    !(n_rh, (2nf)^2), eV, shifted by -E_F S
-    complex(dp), allocatable :: Sh(:,:)    !(n_rh, nf^2)
-    complex(dp), allocatable :: Yh(:,:)    !(n_rh, 3 nf^2), Ang
+    type(rspace_ft_t) :: ftH               !H (2nf,2nf), eV, shifted by -E_F S
+    type(rspace_ft_t) :: ftS               !S_orb (nf,nf)
+    type(rspace_ft_t) :: ftY               !Y (nf,nf) x 3, Ang
 
     !cache for the last k
     real(dp) :: ck(3)
@@ -88,6 +87,8 @@ type, extends (gen_model) :: openmx_pao_model
     complex(dp), allocatable :: cU(:,:), cShalf(:,:)
     real(dp), allocatable :: cseig(:)
     logical :: c_shalf = .false., c_eigs = .false.
+    complex(dp), allocatable :: cSC(:,:)   !(S_orb (x) 1) C
+    logical :: c_sc = .false.
     complex(dp), allocatable :: cP(:,:,:), cB(:,:,:)  !C^+ dH C, C^+ dS C
 
     !on-site orbital angular momentum Lambda (nf,nf,3)
@@ -114,6 +115,7 @@ type, extends (gen_model) :: openmx_pao_model
         procedure :: get_latt_vecs => get_latt_vecs_pao
         procedure :: diagonalize => diagonalize_pao
         procedure :: velocity_ele => velocity_ele_pao
+        procedure :: spin_ele => spin_ele_pao
         procedure :: band_curvature => band_curvature_pao
         procedure :: report => report_pao
         procedure, private :: read_pao_input
@@ -411,6 +413,8 @@ subroutine build_half_box(self,Hr,Sr,Yr)
     integer, allocatable :: partner(:)
     logical, allocatable :: keep(:)
     real(dp), allocatable :: wgt(:)
+    complex(dp), allocatable :: Hh(:,:), Sh(:,:), Yh(:,:)
+    integer, allocatable :: rpts_h(:,:)
     real(dp) :: herr, serr, yerr
 
     call mpi_comm_rank(mpi_comm_world,rank,ierr)
@@ -455,16 +459,19 @@ subroutine build_half_box(self,Hr,Sr,Yr)
 
     nh = count(keep)
     self%n_rh = nh
-    allocate(self%Hh(nh,n2*n2), self%Sh(nh,nf*nf), self%Yh(nh,3*nf*nf), self%rcart_h(3,nh))
+    allocate(Hh(nh,n2*n2), Sh(nh,nf*nf), Yh(nh,3*nf*nf), rpts_h(3,nh))
     j = 0
     do i=1,self%n_r
         if (.not. keep(i)) cycle
         j = j + 1
-        self%Hh(j,:) = wgt(i) * reshape(Hr(i,:,:),[n2*n2])
-        self%Sh(j,:) = wgt(i) * reshape(cmplx(Sr(i,:,:),0._dp,dp),[nf*nf])
-        self%Yh(j,:) = wgt(i) * reshape(cmplx(Yr(i,:,:,:),0._dp,dp),[3*nf*nf])
-        self%rcart_h(:,j) = matmul(self%latt_vecs,dble(self%rpts(:,i)))
+        Hh(j,:) = wgt(i) * reshape(Hr(i,:,:),[n2*n2])
+        Sh(j,:) = wgt(i) * reshape(cmplx(Sr(i,:,:),0._dp,dp),[nf*nf])
+        Yh(j,:) = wgt(i) * reshape(cmplx(Yr(i,:,:,:),0._dp,dp),[3*nf*nf])
+        rpts_h(:,j) = self%rpts(:,i)
     end do
+    call self%ftH%init(self%latt_vecs,rpts_h,Hh,1,lower=.false.)
+    call self%ftS%init(self%latt_vecs,rpts_h,Sh,1,lower=.false.)
+    call self%ftY%init(self%latt_vecs,rpts_h,Yh,3,lower=.false.)
 
     allocate(self%cH(n2,n2), self%cdH(n2,n2,3), self%cS(nf,nf), self%cdS(nf,nf,3), self%cX(nf,nf,3))
     allocate(self%cd2H(n2,n2,6), self%cd2S(nf,nf,6))
@@ -491,51 +498,6 @@ end subroutine
 ! Fourier transforms and the per-k cache
 !==========================================================================
 
-subroutine fourier_half(Mh,rcart_h,n,nmat,k,cols,res)
-    !--------------------------------------------------------------------------
-    !res(:,:,m,c) = sum over the half box of the phase column c, Hermitised:
-    !   cols(c) = 0:  sum_R exp(ikR) M(R)
-    !   cols(c) = a (1..3): sum_R i R_a exp(ikR) M(R)
-    !   cols(c) = 3+l (l = 1..6, ab = 11,22,33,12,13,23): -sum_R R_a R_b exp(ikR) M(R)
-    !for nmat stacked (n,n) matrices, in a single zgemm over the half box.
-    !--------------------------------------------------------------------------
-    complex(dp), intent(in) :: Mh(:,:)       !(n_rh, n*n*nmat)
-    real(dp), intent(in) :: rcart_h(:,:)
-    integer, intent(in) :: n, nmat
-    real(dp), intent(in) :: k(3)
-    integer, intent(in) :: cols(:)
-    complex(dp), intent(out) :: res(:,:,:,:)  !(n,n,nmat,size(cols))
-
-    integer, parameter :: ia(6) = [1,2,3,1,1,2], ib(6) = [1,2,3,2,3,3]
-    integer :: nrh, nc, i, c, m
-    complex(dp), allocatable :: P(:,:), Cm(:,:,:,:)
-    complex(dp) :: e
-    real(dp) :: r(3)
-
-    nrh = size(Mh,1)
-    nc = size(cols)
-    allocate(P(nrh,nc), Cm(n,n,nmat,nc))
-    do i=1,nrh
-        r = rcart_h(:,i)
-        e = exp(ii*dot_product(k,r))
-        do c=1,nc
-            if (cols(c) == 0) then
-                P(i,c) = e
-            elseif (cols(c) <= 3) then
-                P(i,c) = ii*r(cols(c))*e
-            else
-                P(i,c) = -r(ia(cols(c)-3))*r(ib(cols(c)-3))*e
-            endif
-        end do
-    end do
-    call zgemm('T','N',n*n*nmat,nc,nrh,(1._dp,0._dp),Mh,nrh,P,nrh,(0._dp,0._dp),Cm,n*n*nmat)
-    do c=1,nc
-        do m=1,nmat
-            res(:,:,m,c) = Cm(:,:,m,c) + transpose(conjg(Cm(:,:,m,c)))
-        end do
-    end do
-end subroutine
-
 subroutine update_cache(self,k,need_d2)
     !--------------------------------------------------------------------------
     !H, dH, S_orb, dS_orb, X_orb (and d2H, d2S_orb if need_d2 or if a
@@ -545,57 +507,52 @@ subroutine update_cache(self,k,need_d2)
     real(dp), intent(in) :: k(3)
     logical, intent(in) :: need_d2
 
-    integer :: nf, n2, i
-    integer, allocatable :: cols(:)
+    integer :: nf, n2, nder, nc
     complex(dp), allocatable :: res(:,:,:,:)
-    logical :: d2
 
     if (self%c_valid) then
         if (all(k == self%ck)) then
             if (self%c_d2 .or. .not. need_d2) return
-            !only the second derivatives are missing
-            nf = self%nf; n2 = 2*nf
-            cols = [(3+i, i=1,6)]
-            allocate(res(n2,n2,1,6))
-            call fourier_half(self%Hh,self%rcart_h,n2,1,k,cols,res)
-            self%cd2H = res(:,:,1,:)
-            deallocate(res); allocate(res(nf,nf,1,6))
-            call fourier_half(self%Sh,self%rcart_h,nf,1,k,cols,res)
-            self%cd2S = res(:,:,1,:)
-            self%c_d2 = .true.
-            return
         endif
     endif
 
     nf = self%nf; n2 = 2*nf
-    d2 = need_d2 .or. self%want_d2
-    if (d2) then
-        cols = [(i, i=0,9)]
-    else
-        cols = [(i, i=0,3)]
-    endif
-    allocate(res(n2,n2,1,size(cols)))
-    call fourier_half(self%Hh,self%rcart_h,n2,1,k,cols,res)
+    nder = 1
+    if (need_d2 .or. self%want_d2) nder = 2
+    nc = merge(10,4,nder == 2)
+
+    allocate(res(n2,n2,1,nc))
+    call self%ftH%transform(k,nder,res)
     self%cH = res(:,:,1,1)
     self%cdH = res(:,:,1,2:4)
-    if (d2) self%cd2H = res(:,:,1,5:10)
+    if (nder == 2) self%cd2H = res(:,:,1,5:10)
     deallocate(res)
-    allocate(res(nf,nf,1,size(cols)))
-    call fourier_half(self%Sh,self%rcart_h,nf,1,k,cols,res)
+    allocate(res(nf,nf,1,nc))
+    call self%ftS%transform(k,nder,res)
     self%cS = res(:,:,1,1)
     self%cdS = res(:,:,1,2:4)
-    if (d2) self%cd2S = res(:,:,1,5:10)
+    if (nder == 2) self%cd2S = res(:,:,1,5:10)
     deallocate(res)
-    allocate(res(nf,nf,3,1))
-    call fourier_half(self%Yh,self%rcart_h,nf,3,k,[0],res)
-    self%cX = res(:,:,:,1)
+    if (self%c_valid) then
+        !only the second derivatives were missing
+        if (all(k == self%ck)) then
+            self%c_d2 = (nder == 2)
+            return
+        endif
+    endif
+    if (self%v_type == 'full') then
+        allocate(res(nf,nf,3,1))
+        call self%ftY%transform(k,0,res)
+        self%cX = res(:,:,:,1)
+    endif
 
     self%ck = k
     self%c_valid = .true.
-    self%c_d2 = d2
+    self%c_d2 = (nder == 2)
     self%c_shalf = .false.
     self%c_eigs = .false.
     self%c_pb = .false.
+    self%c_sc = .false.
 end subroutine
 
 subroutine create_Sk(self,k,Sk,orbital)
@@ -667,6 +624,7 @@ subroutine diagonalize_pao(self,k,w,evecs,times)
     self%c_shalf = .false.
     self%c_eigs = .true.
     self%c_pb = .false.
+    self%c_sc = .false.
     self%n_k_total = self%n_k_total + 1
     if (npen > 0) self%n_k_pen = self%n_k_pen + 1
     if (ndec > 0) self%n_k_dec = self%n_k_dec + 1
@@ -678,6 +636,11 @@ subroutine velocity_ele_pao(self,k,w,evecs,v_ele)
     !--------------------------------------------------------------------------
     !hbar v^a_nm = P^a_nm - 1/2(E_n+E_m) B^a_nm + i(E_n-E_m) Q^a_nm
     !P = C^+ dH C, B = C^+ dS C, Q = C^+ X C (X from v_type). Units Ang/s.
+    !
+    !Since P, B and Q are Hermitian this equals K + K^dagger with
+    !   K = C^+ [ 1/2 dH C - (1/2 dS + i X) C E ],
+    !which needs only one product with C^+ per component.
+    !P and B themselves are needed only for the band curvature.
     !--------------------------------------------------------------------------
     class(openmx_pao_model) :: self
     real(dp), intent(in) :: k(3), w(:)
@@ -685,37 +648,131 @@ subroutine velocity_ele_pao(self,k,w,evecs,v_ele)
     complex(dp), intent(out) :: v_ele(:,:,:)
 
     integer :: a, n, m, nf, n2, i, j
-    complex(dp), allocatable :: Q(:,:), Xc(:,:)
+    complex(dp), allocatable :: CE(:,:), G(:,:), T(:,:), Km(:,:)
 
     call self%update_cache(k,.false.)
     nf = self%nf; n2 = 2*nf
-    allocate(Q(n2,n2))
-    if (self%v_type == 'centres') allocate(Xc(nf,nf))
+    allocate(CE(n2,n2), G(nf,nf), T(n2,n2), Km(n2,n2))
+    do m=1,n2
+        CE(:,m) = evecs(:,m)*w(m)
+    end do
 
     do a=1,3
-        call mat_ele(self%cdH(:,:,a),evecs,self%cP(:,:,a))
-        call mat_ele_orb(self%cdS(:,:,a),evecs,self%cB(:,:,a))
         select case (self%v_type)
         case ('full')
-            call mat_ele_orb(self%cX(:,:,a),evecs,Q)
+            G = 0.5_dp*self%cdS(:,:,a) + ii*self%cX(:,:,a)
         case ('centres')
             do j=1,nf
                 do i=1,nf
-                    Xc(i,j) = 0.5_dp*(self%tau(a,i)+self%tau(a,j)) * self%cS(i,j)
+                    G(i,j) = 0.5_dp*self%cdS(i,j,a) &
+                        + ii*0.5_dp*(self%tau(a,i)+self%tau(a,j)) * self%cS(i,j)
                 end do
             end do
-            call mat_ele_orb(Xc,evecs,Q)
         case default
-            Q = (0._dp,0._dp)
+            G = 0.5_dp*self%cdS(:,:,a)
         end select
+        !T = 1/2 dH C - (G (x) 1_spin) C E
+        call zgemm('N','N',n2,n2,n2,(0.5_dp,0._dp),self%cdH(1,1,a),n2,evecs,n2,(0._dp,0._dp),T,n2)
+        call zgemm('N','N',nf,n2,nf,(-1._dp,0._dp),G,nf,CE(1,1),n2,(1._dp,0._dp),T(1,1),n2)
+        call zgemm('N','N',nf,n2,nf,(-1._dp,0._dp),G,nf,CE(nf+1,1),n2,(1._dp,0._dp),T(nf+1,1),n2)
+        call zgemm('C','N',n2,n2,n2,(1._dp,0._dp),evecs,n2,T,n2,(0._dp,0._dp),Km,n2)
         do m=1,n2
-            do n=1,n2
-                v_ele(n,m,a) = ( self%cP(n,m,a) - 0.5_dp*(w(n)+w(m))*self%cB(n,m,a) &
-                    + ii*(w(n)-w(m))*Q(n,m) ) / hbar
+            do n=1,m-1
+                v_ele(n,m,a) = (Km(n,m) + conjg(Km(m,n))) / hbar
+                v_ele(m,n,a) = conjg(v_ele(n,m,a))
             end do
+            v_ele(m,m,a) = 2._dp*dble(Km(m,m)) / hbar
         end do
     end do
-    self%c_pb = .true.
+end subroutine
+
+subroutine spin_ele_pao(self,k,evecs,s_ele,atom)
+    !--------------------------------------------------------------------------
+    !Matrix elements of the spin operator (see create_smat) in the eigenbasis.
+    !
+    !With SP the orbital matrix of the projection and C_u, C_d the spin blocks
+    !of the eigenvectors, M = C_u^+ SP C_d gives
+    !   sigma_x = M + M^+,  sigma_y = -i M + (-i M)^+,
+    !   sigma_z = C_u^+ SP C_u - C_d^+ SP C_d.
+    !For the total spin C_u^+ S C_u + C_d^+ S C_d = 1, so one of the two terms of
+    !sigma_z is enough (0 instead of 1 for the zero columns of decoupled states).
+    !For a Mulliken projection SP = 1/2 (Pi S + S Pi) and only the rows of C in
+    !the projection contribute to the last product.
+    !--------------------------------------------------------------------------
+    class(openmx_pao_model) :: self
+    real(dp), intent(in) :: k(3)
+    complex(dp), intent(in) :: evecs(:,:)
+    complex(dp), intent(out) :: s_ele(:,:,:)
+    integer, optional, intent(in) :: atom
+
+    integer :: nf, n2, i, n, m, at, np
+    real(dp), allocatable :: mask(:)
+    integer, allocatable :: ind(:)
+    complex(dp), allocatable :: Mx(:,:), Mz(:,:), Cp(:,:), Tp(:,:), smat(:,:,:)
+    logical :: zero_col
+    complex(dp), parameter :: one = (1._dp,0._dp), zero = (0._dp,0._dp)
+
+    at = 0
+    if (present(atom)) at = atom
+    nf = self%nf; n2 = 2*nf
+
+    if (at /= 0 .and. self%projection /= 'mulliken') then
+        call self%create_smat(k,smat,atom)
+        do i=1,3
+            call mat_ele(smat(:,:,i),evecs,s_ele(:,:,i))
+        end do
+        return
+    endif
+
+    call self%update_cache(k,.false.)
+    !S C, kept for the other projections at this k
+    if (.not. self%c_sc) then
+        if (.not. allocated(self%cSC)) allocate(self%cSC(n2,n2))
+        call zgemm('N','N',nf,n2,nf,one,self%cS,nf,evecs(1,1),n2,zero,self%cSC(1,1),n2)
+        call zgemm('N','N',nf,n2,nf,one,self%cS,nf,evecs(nf+1,1),n2,zero,self%cSC(nf+1,1),n2)
+        self%c_sc = .true.
+    endif
+
+    allocate(Mx(n2,n2), Mz(n2,n2))
+    if (at == 0) then
+        call zgemm('C','N',n2,n2,nf,one,evecs(1,1),n2,self%cSC(nf+1,1),n2,zero,Mx,n2)
+        call zgemm('C','N',n2,n2,nf,one,evecs(1,1),n2,self%cSC(1,1),n2,zero,Mz,n2)
+        Mz = 2._dp*Mz
+        do n=1,n2
+            zero_col = all(evecs(:,n) == zero)
+            if (.not. zero_col) Mz(n,n) = Mz(n,n) - 1._dp
+        end do
+        do m=1,n2
+            do n=1,n2
+                s_ele(n,m,1) = Mx(n,m) + conjg(Mx(m,n))
+                s_ele(n,m,2) = -ii*(Mx(n,m) - conjg(Mx(m,n)))
+                s_ele(n,m,3) = Mz(n,m)
+            end do
+        end do
+    else
+        allocate(mask(nf))
+        call self%proj_mask(at,mask)
+        ind = pack([(i, i=1,nf)], mask > 0._dp)
+        np = size(ind)
+        allocate(Cp(np,n2), Tp(np,n2))
+        !C_u^+ SP C_d = 1/2 [ (Pi C_u)^+ (S C)_d + (S C)_u^+ (Pi C_d) ]
+        Cp = evecs(ind,:); Tp = self%cSC(nf+ind,:)
+        call zgemm('C','N',n2,n2,np,(0.5_dp,0._dp),Cp,np,Tp,np,zero,Mx,n2)
+        !half of C_u^+ SP C_u; the other half is its Hermitian conjugate
+        Tp = self%cSC(ind,:)
+        call zgemm('C','N',n2,n2,np,(0.5_dp,0._dp),Cp,np,Tp,np,zero,Mz,n2)
+        Cp = evecs(nf+ind,:)
+        call zgemm('C','N',n2,n2,np,(0.5_dp,0._dp),Tp,np,Cp,np,one,Mx,n2)
+        Tp = self%cSC(nf+ind,:)
+        call zgemm('C','N',n2,n2,np,(-0.5_dp,0._dp),Cp,np,Tp,np,one,Mz,n2)
+        do m=1,n2
+            do n=1,n2
+                s_ele(n,m,1) = Mx(n,m) + conjg(Mx(m,n))
+                s_ele(n,m,2) = -ii*(Mx(n,m) - conjg(Mx(m,n)))
+                s_ele(n,m,3) = Mz(n,m) + conjg(Mz(m,n))
+            end do
+        end do
+    endif
 end subroutine
 
 subroutine band_curvature_pao(self,k,w,evecs,v_ele,curv)
@@ -741,7 +798,6 @@ subroutine band_curvature_pao(self,k,w,evecs,v_ele,curv)
     self%want_d2 = .true.
     call self%update_cache(k,.true.)
     if (.not. self%c_pb) then
-        !P and B from velocity_ele at this k are missing: recompute them
         call recompute_pb(self,evecs)
     endif
     nf = self%nf; n2 = 2*nf

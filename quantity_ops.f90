@@ -21,9 +21,8 @@ module quantity_ops
 use constants
 use input, only: input_type
 use generic_model, only: gen_model
-use eval_k_helpers, only: mat_ele, tic, toc
+use eval_k_helpers, only: op_ele, tic, toc
 use funcs, only: rotate_matrix_vector_axis
-use blas95, only: gemm
 use quantity_specs, only: get_quantity_spec, quantity_spec_t, spec_n_op12, &
     OP_VELOCITY, OP_SPIN, OP_ORBITAL, OP_ANTICOMM_SV, OP_ANTICOMM_LV
 implicit none
@@ -44,7 +43,7 @@ end type
 type, extends(response_quantity), abstract :: vector_quantity
 contains
     procedure :: build_op1 => build_vector
-    procedure(make_vector_i), deferred :: make_vector
+    procedure(vector_ele_i), deferred :: make_vector
     procedure :: per_projection => vq_per_projection_default
 end type
 
@@ -62,7 +61,7 @@ end type
 type, extends(response_quantity), abstract :: anticommutator_quantity
 contains
     procedure :: build_op1 => build_anticommutator
-    procedure(make_op_i), deferred :: make_op
+    procedure(op_ele_i), deferred :: make_op
 end type
 
 type, extends(anticommutator_quantity) :: she_quantity
@@ -88,22 +87,24 @@ abstract interface
         real(dp), optional, intent(inout) :: times(10,2)
     end subroutine
 
-    subroutine make_vector_i(self, model, k, inp, vec, atom)
+    subroutine vector_ele_i(self, model, k, inp, evecs, ele, atom)
         import :: vector_quantity, gen_model, input_type, dp
         class(vector_quantity), intent(in) :: self
         class(gen_model) :: model
         real(dp), intent(in) :: k(3)
         type(input_type), intent(in) :: inp
-        complex(dp), allocatable, intent(out) :: vec(:,:,:)
+        complex(dp), intent(in) :: evecs(:,:)
+        complex(dp), intent(out) :: ele(:,:,:)
         integer, optional, intent(in) :: atom
     end subroutine
 
-    subroutine make_op_i(self, model, k, A)
+    subroutine op_ele_i(self, model, k, evecs, A_ele)
         import :: anticommutator_quantity, gen_model, dp
         class(anticommutator_quantity), intent(in) :: self
         class(gen_model) :: model
         real(dp), intent(in) :: k(3)
-        complex(dp), allocatable, intent(out) :: A(:,:,:)
+        complex(dp), intent(in) :: evecs(:,:)
+        complex(dp), intent(out) :: A_ele(:,:,:)
     end subroutine
 end interface
 
@@ -153,32 +154,23 @@ subroutine build_vector(self, model, inp, k, evecs, w, vk_ele, op1_ele, times)
     complex(dp), intent(out) :: op1_ele(:,:,:)
     real(dp), optional, intent(inout) :: times(10,2)
 
-    complex(dp), allocatable :: vec(:,:,:)
-    integer :: n, i, base
+    integer :: n, base
 
     if (self%per_projection()) then
         ! cisp: one spin vector per atom projection, packed into op1_ele
         do n = 1, inp%params%n_projs
-            call tic(times,3)
-            call self%make_vector(model, k, inp, vec, atom=inp%params%projs(n))
-            if (inp%rotate) call rotate_matrix_vector_axis(vec,inp%xaxis,inp%yaxis,inp%zaxis)
-            call toc(times,3)
-            call tic(times,4)
             base = (n-1)*3
-            do i = 1, 3
-                call mat_ele(vec(:,:,i), evecs, op1_ele(:,:,base+i))
-            end do
-            call toc(times,4)
+            call tic(times,3)
+            call self%make_vector(model, k, inp, evecs, op1_ele(:,:,base+1:base+3), atom=inp%params%projs(n))
+            if (inp%rotate) call rotate_matrix_vector_axis(op1_ele(:,:,base+1:base+3),inp%xaxis,inp%yaxis,inp%zaxis)
+            call toc(times,3)
         end do
     else
         ! oree: single orbital vector
         call tic(times,3)
-        call self%make_vector(model, k, inp, vec)
-        if (inp%rotate) call rotate_matrix_vector_axis(vec,inp%xaxis,inp%yaxis,inp%zaxis)
+        call self%make_vector(model, k, inp, evecs, op1_ele(:,:,1:3))
+        if (inp%rotate) call rotate_matrix_vector_axis(op1_ele(:,:,1:3),inp%xaxis,inp%yaxis,inp%zaxis)
         call toc(times,3)
-        do i = 1, 3
-            call mat_ele(vec(:,:,i), evecs, op1_ele(:,:,i))
-        end do
     end if
 end subroutine
 
@@ -192,26 +184,44 @@ logical function cisp_per_projection(self) result(p)
     p = .true.
 end function
 
-subroutine make_spin_vector(self, model, k, inp, vec, atom)
+subroutine make_spin_vector(self, model, k, inp, evecs, ele, atom)
     class(cisp_quantity), intent(in) :: self
     class(gen_model) :: model
     real(dp), intent(in) :: k(3)
     type(input_type), intent(in) :: inp
-    complex(dp), allocatable, intent(out) :: vec(:,:,:)
+    complex(dp), intent(in) :: evecs(:,:)
+    complex(dp), intent(out) :: ele(:,:,:)
     integer, optional, intent(in) :: atom
 
-    call model%create_smat(k, vec, atom)
+    call model%spin_ele(k, evecs, ele, atom)
 end subroutine
 
-subroutine make_orbital_vector(self, model, k, inp, vec, atom)
+subroutine make_orbital_vector(self, model, k, inp, evecs, ele, atom)
     class(oree_quantity), intent(in) :: self
     class(gen_model) :: model
     real(dp), intent(in) :: k(3)
     type(input_type), intent(in) :: inp
-    complex(dp), allocatable, intent(out) :: vec(:,:,:)
+    complex(dp), intent(in) :: evecs(:,:)
+    complex(dp), intent(out) :: ele(:,:,:)
     integer, optional, intent(in) :: atom
 
-    call model%create_lmat(k, vec)
+    call orbital_ele(model, k, evecs, ele)
+end subroutine
+
+subroutine orbital_ele(model, k, evecs, ele)
+    !matrix elements of the orbital angular momentum in the eigenbasis
+    class(gen_model) :: model
+    real(dp), intent(in) :: k(3)
+    complex(dp), intent(in) :: evecs(:,:)
+    complex(dp), intent(out) :: ele(:,:,:)
+
+    complex(dp), allocatable :: lmat(:,:,:)
+    integer :: i
+
+    call model%create_lmat(k, lmat)
+    do i = 1, 3
+        call op_ele(lmat(:,:,i), evecs, ele(:,:,i))
+    end do
 end subroutine
 
 !=== anticommutator quantities (she, ohe): 1/2 {A, v} ====================
@@ -225,51 +235,56 @@ subroutine build_anticommutator(self, model, inp, k, evecs, w, vk_ele, op1_ele, 
     complex(dp), intent(out) :: op1_ele(:,:,:)
     real(dp), optional, intent(inout) :: times(10,2)
 
-    complex(dp), allocatable :: A(:,:,:), A_ele(:,:,:)
-    integer :: i, j, n_wann
+    complex(dp), allocatable :: A_ele(:,:,:), AV(:,:,:,:)
+    integer :: i, j, n, m, n_wann
 
     n_wann = size(evecs,2)
-    allocate(A_ele(n_wann,n_wann,3))
+    allocate(A_ele(n_wann,n_wann,3), AV(n_wann,3,n_wann,3))
 
     call tic(times,3)
-    call self%make_op(model, k, A)
-    if (inp%rotate) call rotate_matrix_vector_axis(A,inp%xaxis,inp%yaxis,inp%zaxis)
+    call self%make_op(model, k, evecs, A_ele)
+    if (inp%rotate) call rotate_matrix_vector_axis(A_ele,inp%xaxis,inp%yaxis,inp%zaxis)
     call toc(times,3)
 
     call tic(times,4)
-    do i = 1, 3
-        call mat_ele(A(:,:,i), evecs, A_ele(:,:,i))
-    end do
-
     !1/2 of the anticommutator of A_i and v_j, formed from the eigenbasis matrices:
     !(AB)_nm = sum_l A_nl B_lm. This needs no basis products (which would require
-    !S^-1 in a non-orthogonal basis) and equals evecs^dagger 1/2{A,v} evecs for
-    !unitary eigenvectors.
-    do i = 1, 3
-        do j = 1, 3
-            call gemm(vk_ele(:,:,j), A_ele(:,:,i), op1_ele(:,:,3*(j-1)+i), alpha=dcmplx(0.5_dp), beta=dcmplx(0))
-            call gemm(A_ele(:,:,i), vk_ele(:,:,j), op1_ele(:,:,3*(j-1)+i), alpha=dcmplx(0.5_dp), beta=dcmplx(1))
+    !S^-1 in a non-orthogonal basis).
+    !A and v are Hermitian, so v A = (A v)^dagger and all nine products A_i v_j are
+    !the blocks of a single one, [A_1 A_2 A_3]^dagger [v_1 v_2 v_3].
+    call zgemm('C','N',3*n_wann,3*n_wann,n_wann,(1._dp,0._dp),A_ele,n_wann,vk_ele,n_wann, &
+        (0._dp,0._dp),AV,3*n_wann)
+    do j = 1, 3
+        do i = 1, 3
+            do m = 1, n_wann
+                do n = 1, m
+                    op1_ele(n,m,3*(j-1)+i) = 0.5_dp * (AV(n,i,m,j) + conjg(AV(m,i,n,j)))
+                    op1_ele(m,n,3*(j-1)+i) = conjg(op1_ele(n,m,3*(j-1)+i))
+                end do
+            end do
         end do
     end do
     call toc(times,4)
 end subroutine
 
-subroutine make_op_spin(self, model, k, A)
+subroutine make_op_spin(self, model, k, evecs, A_ele)
     class(she_quantity), intent(in) :: self
     class(gen_model) :: model
     real(dp), intent(in) :: k(3)
-    complex(dp), allocatable, intent(out) :: A(:,:,:)
+    complex(dp), intent(in) :: evecs(:,:)
+    complex(dp), intent(out) :: A_ele(:,:,:)
 
-    call model%create_smat(k, A)
+    call model%spin_ele(k, evecs, A_ele)
 end subroutine
 
-subroutine make_op_orbital(self, model, k, A)
+subroutine make_op_orbital(self, model, k, evecs, A_ele)
     class(ohe_quantity), intent(in) :: self
     class(gen_model) :: model
     real(dp), intent(in) :: k(3)
-    complex(dp), allocatable, intent(out) :: A(:,:,:)
+    complex(dp), intent(in) :: evecs(:,:)
+    complex(dp), intent(out) :: A_ele(:,:,:)
 
-    call model%create_lmat(k, A)
+    call orbital_ele(model, k, evecs, A_ele)
 end subroutine
 
 end module
