@@ -14,8 +14,7 @@ use rspace_ft, only: rspace_ft_t
 use response_kernels, only: linres_eval_all
 use reference_formulas, only: linres_eval
 use eval_k_helpers, only: mat_ele
-use linres_formulas, only: param_t, bands_t, set_bands, pair_formula
-use formula_specs
+use formulas_mod
 use openmx_pao_model_mod, only: openmx_pao_model
 implicit none
 integer :: ierr

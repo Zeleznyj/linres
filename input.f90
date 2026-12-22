@@ -2,7 +2,7 @@ module input
 use constants
 use json_module
 use quantity_specs
-use formula_specs, only: get_formula_order, get_formula_spec, formula_spec_t
+use formulas_mod, only: get_formula_order, get_formula_spec, formula_spec_t
 use iso_fortran_env, only: stdin => input_unit
 
 implicit none
@@ -858,7 +858,7 @@ subroutine read_structure(latt_vecs)
     endif
 end subroutine
 
-! get_formula_order now lives in formula_specs (imported above and re-exported
+! get_formula_order now lives in formulas_mod (imported above and re-exported
 ! implicitly via use). get_tensor_rank delegates to the quantity registry.
 function get_tensor_rank(inp) result(rank)
     type(input_type), intent(in) :: inp

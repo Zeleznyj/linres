@@ -2,11 +2,11 @@ module reference_formulas
 !--------------------------------------------------------------------------
 !Direct implementation of the first order formulas as plain loops over bands,
 !one parameter set at a time. This is the original evaluation routine of linres.
-!It is used only by the tests, as the reference for linres_formulas and
+!It is used only by the tests, as the reference for formulas.f90 and
 !linres_eval_all.
 !--------------------------------------------------------------------------
 use constants
-use funcs, only: Fermi_Dirac_d1
+use fermi_dirac, only: Fermi_Dirac_d1
 implicit none
 private
 public :: linres_eval

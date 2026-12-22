@@ -1,9 +1,11 @@
-module linres_formulas
+module formulas_mod
 !--------------------------------------------------------------------------
-!The first order (linear response) formulas.
+!The formulas: what each of them needs (get_formula_spec) and the first order
+!(linear response) formulas themselves (diagonal_formula, pair_formula). The second
+!order formulas 21-23 are in boltzmann2_eval in response_kernels.
 !
-!Every formula is a sum over bands of the matrix elements of the two operators
-!(A: the response, v: velocity) times functions of the band energies:
+!Every first order formula is a sum over bands of the matrix elements of the two
+!operators (A: the response, v: velocity) times functions of the band energies:
 !
 !   x_ij = sum_n        Re(z_nn) F_diag(n)
 !        + sum_{n/=m} [ Re(z_nm) F_re(n,m) + Im(z_nm) F_im(n,m) ]
@@ -16,26 +18,70 @@ module linres_formulas
 !linres_eval_all in response_kernels, which does not have to be changed when a
 !formula is added.
 !
-!How to add a formula:
-!   1. add a row to get_formula_spec in formula_specs.f90 (leave out `pairs` and
-!      `parts` at first; they only make it faster and can be added once the formula
-!      is tested)
-!   2. add a case with F_re and/or F_im to pair_formula below, and/or a case with
-!      F_diag to diagonal_formula if there are terms with n = m
+!How to add a first order formula:
+!   1. add a row to get_formula_spec (leave out `pairs` and `parts` at first; they
+!      only make it faster and can be added once the formula is tested)
+!   2. add a case with F_re and/or F_im to pair_formula, and/or a case with F_diag
+!      to diagonal_formula if there are terms with n = m
 !   3. add the plain double loop to tests/unit/reference_formulas.f90 and the
 !      formula number to the list in test_all_formulas (tests/unit/test_fast.f90);
 !      `make test` then compares the two
 !
-!The routines work on many pairs at once: n%E, m%E, F_re, ... are arrays and
+!diagonal_formula and pair_formula work on many pairs at once: n%E, m%E, F_re, ... are arrays and
 !element number p belongs to the pair number p. Expressions can be written as if
 !they were scalars; for conditions use merge(value, 0, condition), which is much
 !faster than where or if.
 !--------------------------------------------------------------------------
 use constants
-use funcs, only: Fermi_Dirac_d1
+use fermi_dirac, only: Fermi_Dirac_d1
 implicit none
 private
+
+public :: formula_spec_t, get_formula_spec, get_formula_order
+public :: GAMMA_INV, GAMMA_INV2, GAMMA_OMEGA, GAMMA_PER
+public :: KERNEL_LINRES, KERNEL_BOLTZ2
+public :: PAIRS_ALL, PAIRS_SYMMETRIC, PAIRS_OCC_EMPTY
+public :: PARTS_BOTH, PARTS_RE, PARTS_IM
 public :: param_t, bands_t, set_bands, diagonal_formula, pair_formula
+
+!gamma_kind: how the result scales with the broadening Gamma, which controls the
+!reuse/distribution strategy in eval_k's evaluation loop.
+integer, parameter :: GAMMA_INV   = 1  ! ~1/Gamma : compute once, scale by gam/gammas(i)   (1,3)
+integer, parameter :: GAMMA_INV2  = 2  ! ~1/Gamma^2: compute once, scale by 1/gammas(i)^2   (21,22,23)
+integer, parameter :: GAMMA_OMEGA = 3  ! frequency dependent, no gamma reuse                (101-104)
+integer, parameter :: GAMMA_PER   = 4  ! computed per gamma, no reuse                        (2,11,12)
+
+!which evaluation kernel in response_kernels
+integer, parameter :: KERNEL_LINRES = 1   ! pair_formula, diagonal_formula -> x(:,:)
+integer, parameter :: KERNEL_BOLTZ2 = 2   ! boltzmann2_eval -> x(:,:,:)
+
+!Optional declarations for the first order formulas (F_re, F_im in pair_formula). They only
+!make the evaluation faster, the defaults PAIRS_ALL and PARTS_BOTH are correct for every formula.
+!tests/unit/test_fast checks the declarations of all the formulas.
+!
+!pairs of bands:
+integer, parameter :: PAIRS_ALL       = 1  ! F(n,m) and F(m,n) are both evaluated
+integer, parameter :: PAIRS_SYMMETRIC = 2  ! F_re(m,n) = F_re(n,m) and F_im(m,n) = -F_im(n,m)
+integer, parameter :: PAIRS_OCC_EMPTY = 3  ! F(n,m) = 0 unless E_n <= Ef <= E_m
+!parts of the matrix elements:
+integer, parameter :: PARTS_BOTH = 1       ! F_re and F_im
+integer, parameter :: PARTS_RE   = 2       ! F_im = 0
+integer, parameter :: PARTS_IM   = 3       ! F_re = 0
+
+type :: formula_spec_t
+    integer :: id          = 0
+    logical :: valid       = .false.
+    integer :: order       = 1
+    logical :: needs_eps   = .false.
+    logical :: needs_T     = .false.
+    logical :: needs_omega = .false.
+    logical :: needs_curvature = .false.
+    logical :: interband   = .false.      !controls the refinement in adaptive integration by default
+    integer :: gamma_kind  = GAMMA_PER
+    integer :: kernel      = KERNEL_LINRES
+    integer :: pairs       = PAIRS_ALL
+    integer :: parts       = PARTS_BOTH
+end type
 
 !one set of parameters
 type :: param_t
@@ -55,6 +101,72 @@ type :: bands_t
 end type
 
 contains
+
+!==========================================================================
+! properties of the formulas
+!==========================================================================
+
+pure function get_formula_spec(id) result(f)
+    !--------------------------------------------------------------------------
+    !The formula registry. One row per implemented formula. Keyword component
+    !initialisation is used to avoid positional-constructor mistakes.
+    !(Formula 24 is intentionally absent: boltzmann2_eval does not implement it
+    ! and the original get_formula_order did not classify it.)
+    !--------------------------------------------------------------------------
+    integer, intent(in) :: id
+    type(formula_spec_t) :: f
+
+    select case (id)
+    case (1)    ! Drude (zero-T), Poisson-kernel delta; needs epsilon
+        f = formula_spec_t(id=1,  valid=.true., order=1, needs_eps=.true., &
+                           gamma_kind=GAMMA_INV,  kernel=KERNEL_LINRES)
+    case (2)    ! both-band Lorentzian product
+        f = formula_spec_t(id=2,  valid=.true., order=1, pairs=PAIRS_SYMMETRIC, parts=PARTS_RE, &
+                           gamma_kind=GAMMA_PER,  kernel=KERNEL_LINRES)
+    case (3)    ! Fermi-Dirac derivative (thermal Drude); needs T
+        f = formula_spec_t(id=3,  valid=.true., order=1, needs_T=.true., &
+                           gamma_kind=GAMMA_INV,  kernel=KERNEL_LINRES)
+    case (11)   ! interband (imaginary part)
+        f = formula_spec_t(id=11, valid=.true., order=1, interband=.true., &
+                           pairs=PAIRS_OCC_EMPTY, parts=PARTS_IM, &
+                           gamma_kind=GAMMA_PER,  kernel=KERNEL_LINRES)
+    case (12)   ! interband (real part, log term)
+        f = formula_spec_t(id=12, valid=.true., order=1, interband=.true., &
+                           pairs=PAIRS_SYMMETRIC, parts=PARTS_IM, &
+                           gamma_kind=GAMMA_PER,  kernel=KERNEL_LINRES)
+    case (101:104)  ! frequency-dependent optical conductivity; needs omega
+        f = formula_spec_t(id=id, valid=.true., order=1, needs_omega=.true., interband=.true., &
+                           pairs=PAIRS_OCC_EMPTY, &
+                           gamma_kind=GAMMA_OMEGA, kernel=KERNEL_LINRES)
+        if (id == 101) f%parts = PARTS_RE
+        if (id == 102) f%parts = PARTS_IM
+    case (21)   ! 2nd-order Boltzmann; needs T
+        f = formula_spec_t(id=21, valid=.true., order=2, needs_T=.true., &
+                           gamma_kind=GAMMA_INV2, kernel=KERNEL_BOLTZ2)
+    case (22)   ! 2nd-order Boltzmann + band curvature; needs T, curvature
+        f = formula_spec_t(id=22, valid=.true., order=2, needs_T=.true., needs_curvature=.true., &
+                           gamma_kind=GAMMA_INV2, kernel=KERNEL_BOLTZ2)
+    case (23)   ! 21 + 22; needs T, curvature
+        f = formula_spec_t(id=23, valid=.true., order=2, needs_T=.true., needs_curvature=.true., &
+                           gamma_kind=GAMMA_INV2, kernel=KERNEL_BOLTZ2)
+    case default
+        f%id = id
+        f%valid = .false.
+    end select
+end function
+
+pure function get_formula_order(id) result(order)
+    !backwards-compatible helper (was a free function in input.f90)
+    integer, intent(in) :: id
+    integer :: order
+    type(formula_spec_t) :: f
+    f = get_formula_spec(id)
+    order = f%order
+end function
+
+!==========================================================================
+! first order formulas
+!==========================================================================
 
 subroutine diagonal_formula(formula,p,n,F_diag)
     !--------------------------------------------------------------------------

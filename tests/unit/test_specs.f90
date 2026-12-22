@@ -1,19 +1,19 @@
 program test_specs
 !--------------------------------------------------------------------------
-!Locks down the quantity_specs and formula_specs registries: these encode the
+!Locks down the quantity_specs and formulas_mod registries: these encode the
 !dispatch that used to be scattered across input.f90/response.f90/eval_k.f90,
 !so the values here are the behaviour-preserving contract of the refactor.
 !--------------------------------------------------------------------------
 use constants, only: dp, pi
 use test_utils
 use quantity_specs
-use formula_specs
+use formulas_mod
 implicit none
 
 type(quantity_spec_t) :: q
 type(formula_spec_t) :: f
 
-call init_tests('quantity_specs + formula_specs')
+call init_tests('quantity_specs + formulas_mod')
 
 !---- quantity validity / op_kind / flags ----
 call assert_true(quantity_is_valid('cond'),     'cond valid')
@@ -68,7 +68,7 @@ call assert_true(len_trim(quantity_output_label('cond', 1)) > 0, 'cond has order
 call assert_true(len_trim(quantity_output_label('she',  2)) > 0, 'she has order-2 label')
 call assert_true(len_trim(quantity_output_label('oree', 2)) == 0, 'oree has no order-2 label')
 
-!========================= formula_specs =========================
+!========================= formulas_mod =========================
 !---- response order ----
 call assert_eq_int(get_formula_order(1),   1, 'order f1')
 call assert_eq_int(get_formula_order(2),   1, 'order f2')

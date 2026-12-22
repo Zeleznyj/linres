@@ -6,7 +6,8 @@ program test_funcs
 !--------------------------------------------------------------------------
 use constants, only: dp, kB
 use test_utils
-use funcs, only: Fermi_Dirac_d1, Fermi_Dirac_d2, rotate_matrix_vector_axis
+use fermi_dirac, only: Fermi_Dirac_d1, Fermi_Dirac_d2
+use funcs, only: rotate_matrix_vector_axis
 implicit none
 
 real(dp) :: T, Ef, kT, d, x, h, fd

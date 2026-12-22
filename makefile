@@ -38,8 +38,8 @@ link = $(mkl_lib)/libmkl_blas95_lp64.a $(mkl_lib)/libmkl_lapack95_lp64.a \
        $(mkl_lib)/libmkl_core.a -Wl,--end-group -lpthread -lm -ldl $(jf_lib)
 compile = -I$(mkl_mod) -I$(MKLROOT)/include -I$(jf_dir)
 
-objects = constants.o quantity_specs.o formula_specs.o eval_k_helpers.o input.o \
-          funcs.o linres_formulas.o response_kernels.o k_integrate.o k_adaptive.o rspace_ft.o generic_model.o wann_model.o \
+objects = constants.o quantity_specs.o fermi_dirac.o formulas.o eval_k_helpers.o input.o \
+          funcs.o response_kernels.o k_integrate.o k_adaptive.o rspace_ft.o generic_model.o wann_model.o \
           tb_model.o fplo_model.o openmx_model.o openmx_pao_model.o Rashba_model.o quantity_ops.o eval_k.o \
           response.o bands.o k_resolved.o
 

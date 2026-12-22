@@ -1,16 +1,16 @@
 module response_kernels
 !--------------------------------------------------------------------------
 !Per-k-point evaluation of the response: sums over bands of matrix elements times
-!the formulas. The first order formulas themselves are in linres_formulas.
+!the formulas. The first order formulas themselves are in formulas.f90.
 !eval_k's response_k orchestrates which kernel is called.
 !--------------------------------------------------------------------------
 use constants
 use input, only: input_type, params_type
-use funcs, only: Fermi_Dirac_d1, Fermi_Dirac_d2
-use formula_specs, only: get_formula_spec, formula_spec_t, KERNEL_LINRES, &
+use fermi_dirac, only: Fermi_Dirac_d1, Fermi_Dirac_d2
+use formulas_mod, only: get_formula_spec, formula_spec_t, KERNEL_LINRES, &
     GAMMA_INV, GAMMA_OMEGA, PAIRS_ALL, PAIRS_SYMMETRIC, PAIRS_OCC_EMPTY, &
     PARTS_RE, PARTS_IM
-use linres_formulas, only: param_t, bands_t, set_bands, diagonal_formula, pair_formula
+use formulas_mod, only: param_t, bands_t, set_bands, diagonal_formula, pair_formula
 implicit none
 private
 public :: linres_eval_all, boltzmann2_eval, boltzmann2_surface_eval, inter_eval2, &
@@ -29,7 +29,7 @@ contains
 subroutine linres_eval_all(par,w,mat1,mat2,n_op12,eps,T,zero_cutoff,X)
     !--------------------------------------------------------------------------
     !Evaluates all the linear (first order) formulas for all the parameters. The
-    !formulas themselves are in linres_formulas, this routine only does the sums
+    !formulas themselves are in formulas.f90, this routine only does the sums
     !
     !   x_ij = sum_n Re(z_nn) F_diag(n) + sum_{n/=m} [ Re(z_nm) F_re(n,m) + Im(z_nm) F_im(n,m) ]
     !   z_nm = mat1(n,m,i) mat2(m,n,j)

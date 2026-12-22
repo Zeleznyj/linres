@@ -6,7 +6,7 @@ use funcs, only: rotate_matrix_vector_axis, rotate_band_tensor
 use eval_k_helpers, only: eigen, mat_ele, tic, toc
 use response_kernels, only: linres_eval_all, boltzmann2_eval, spectral_function
 use quantity_ops, only: response_quantity, make_quantity
-use formula_specs, only: get_formula_spec, formula_spec_t, GAMMA_INV2
+use formulas_mod, only: get_formula_spec, formula_spec_t, GAMMA_INV2
 implicit none
 private
 public :: eigen, mat_ele, response_k
