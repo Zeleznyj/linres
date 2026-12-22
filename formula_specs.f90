@@ -2,8 +2,8 @@ module formula_specs
 !--------------------------------------------------------------------------
 !Single source of truth for per-formula metadata (the integer `formula` axis).
 !
-!Adding a new formula = add ONE row to get_formula_spec (plus the math kernel in
-!response_kernels). Response order, required parameters (eps/T/omega), velocity-
+!Adding a new formula = add ONE row to get_formula_spec (plus the formula itself:
+!first order in linres_formulas, second order in boltzmann2_eval). Response order, required parameters (eps/T/omega), velocity-
 !derivative need, and the gamma-scaling/distribution strategy all derive from it.
 !
 !Pure metadata: depends only on `constants`.
@@ -15,6 +15,7 @@ private
 public :: formula_spec_t, get_formula_spec, get_formula_order
 public :: GAMMA_INV, GAMMA_INV2, GAMMA_OMEGA, GAMMA_PER
 public :: KERNEL_LINRES, KERNEL_BOLTZ2
+public :: PAIRS_ALL, PAIRS_SYMMETRIC, PAIRS_OCC_EMPTY
 
 !gamma_kind: how the result scales with the broadening Gamma, which controls the
 !reuse/distribution strategy in eval_k's evaluation loop.
@@ -24,8 +25,14 @@ integer, parameter :: GAMMA_OMEGA = 3  ! frequency dependent, no gamma reuse    
 integer, parameter :: GAMMA_PER   = 4  ! computed per gamma, no reuse                        (2,11,12)
 
 !which evaluation kernel in response_kernels
-integer, parameter :: KERNEL_LINRES = 1   ! linres_eval     -> x(:,:)
+integer, parameter :: KERNEL_LINRES = 1   ! linres_formulas -> x(:,:)
 integer, parameter :: KERNEL_BOLTZ2 = 2   ! boltzmann2_eval -> x(:,:,:)
+
+!pairs of bands in the first order formulas (F_re, F_im in linres_formulas). This is only
+!an optimization, PAIRS_ALL is correct for every formula.
+integer, parameter :: PAIRS_ALL       = 1  ! F(n,m) and F(m,n) are both evaluated
+integer, parameter :: PAIRS_SYMMETRIC = 2  ! F_re(m,n) = F_re(n,m) and F_im(m,n) = -F_im(n,m)
+integer, parameter :: PAIRS_OCC_EMPTY = 3  ! F(n,m) = 0 unless E_n <= Ef <= E_m
 
 type :: formula_spec_t
     integer :: id          = 0
@@ -35,8 +42,10 @@ type :: formula_spec_t
     logical :: needs_T     = .false.
     logical :: needs_omega = .false.
     logical :: needs_curvature = .false.
+    logical :: interband   = .false.      !controls the refinement in adaptive integration by default
     integer :: gamma_kind  = GAMMA_PER
     integer :: kernel      = KERNEL_LINRES
+    integer :: pairs       = PAIRS_ALL
 end type
 
 contains
@@ -56,19 +65,19 @@ pure function get_formula_spec(id) result(f)
         f = formula_spec_t(id=1,  valid=.true., order=1, needs_eps=.true., &
                            gamma_kind=GAMMA_INV,  kernel=KERNEL_LINRES)
     case (2)    ! both-band Lorentzian product
-        f = formula_spec_t(id=2,  valid=.true., order=1, &
+        f = formula_spec_t(id=2,  valid=.true., order=1, pairs=PAIRS_SYMMETRIC, &
                            gamma_kind=GAMMA_PER,  kernel=KERNEL_LINRES)
     case (3)    ! Fermi-Dirac derivative (thermal Drude); needs T
         f = formula_spec_t(id=3,  valid=.true., order=1, needs_T=.true., &
                            gamma_kind=GAMMA_INV,  kernel=KERNEL_LINRES)
     case (11)   ! interband (imaginary part)
-        f = formula_spec_t(id=11, valid=.true., order=1, &
+        f = formula_spec_t(id=11, valid=.true., order=1, interband=.true., pairs=PAIRS_OCC_EMPTY, &
                            gamma_kind=GAMMA_PER,  kernel=KERNEL_LINRES)
     case (12)   ! interband (real part, log term)
-        f = formula_spec_t(id=12, valid=.true., order=1, &
+        f = formula_spec_t(id=12, valid=.true., order=1, interband=.true., pairs=PAIRS_SYMMETRIC, &
                            gamma_kind=GAMMA_PER,  kernel=KERNEL_LINRES)
     case (101:104)  ! frequency-dependent optical conductivity; needs omega
-        f = formula_spec_t(id=id, valid=.true., order=1, needs_omega=.true., &
+        f = formula_spec_t(id=id, valid=.true., order=1, needs_omega=.true., interband=.true., pairs=PAIRS_OCC_EMPTY, &
                            gamma_kind=GAMMA_OMEGA, kernel=KERNEL_LINRES)
     case (21)   ! 2nd-order Boltzmann; needs T
         f = formula_spec_t(id=21, valid=.true., order=2, needs_T=.true., &

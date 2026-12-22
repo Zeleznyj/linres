@@ -1,290 +1,53 @@
 module response_kernels
 !--------------------------------------------------------------------------
-!Per-k-point response evaluation kernels (the actual response formulas).
-!
-!Extracted verbatim from eval_k. These are pure array math (no BLAS/LAPACK/MPI),
-!so they can be unit-tested in isolation. eval_k's response_k orchestrates which
-!kernel is called and how the result is scaled/distributed.
+!Per-k-point evaluation of the response: sums over bands of matrix elements times
+!the formulas. The first order formulas themselves are in linres_formulas.
+!eval_k's response_k orchestrates which kernel is called.
 !--------------------------------------------------------------------------
 use constants
 use input, only: input_type, params_type
 use funcs, only: Fermi_Dirac_d1, Fermi_Dirac_d2
 use formula_specs, only: get_formula_spec, formula_spec_t, KERNEL_LINRES, &
-    GAMMA_INV, GAMMA_OMEGA
+    GAMMA_INV, GAMMA_OMEGA, PAIRS_ALL, PAIRS_SYMMETRIC, PAIRS_OCC_EMPTY
+use linres_formulas, only: param_t, bands_t, set_bands, diagonal_formula, pair_formula
 implicit none
 private
-public :: linres_eval, linres_eval_all, boltzmann2_eval, boltzmann2_surface_eval, inter_eval2, &
+public :: linres_eval_all, boltzmann2_eval, boltzmann2_surface_eval, inter_eval2, &
           spectral_function
+
+!one evaluation of a formula: ind = indices of formula, Ef, gamma, omega in params_type,
+!set = number of the (Ef,gamma) combination
+type :: eval_t
+    integer :: formula, gamma_kind, pairs, ind(4), set
+    type(param_t) :: p
+end type
 
 contains
 
-function linres_eval(gam,Ef,w,mat1,mat2,formula,zero_cutoff,eps,T,omega) result(x)
-    !--------------------------------------------------------------------------
-    !Evaluates the interband linear response formula at point k.
-    !
-    !At this point this evaluates only linear response to electric field
-    !Then units are: C*Ang/eV*[mat1]
-    !--------------------------------------------------------------------------
-
-    real(dp), intent(in) :: gam
-    real(dp), intent(in) :: Ef
-    real(dp), intent(in) :: w(:)
-    complex(dp), intent(in) :: mat1(:,:,:)
-    complex(dp), intent(in) :: mat2(:,:,:)
-    integer, intent(in) :: formula
-    real(dp), intent(in) :: zero_cutoff
-    real(dp), intent(in), optional :: eps
-    real(dp), intent(in), optional :: T
-    real(dp), intent(in), optional :: omega
-
-    real(dp), allocatable :: x(:,:)
-
-    integer :: i,j,n,m,n_wann
-    integer :: nmat1,nmat2
-    real(dp) :: f,f2,f3,w_nm,inv_w_nm
-    complex(dp), allocatable :: vec1(:),vec2(:),vec3(:),vec4(:)
-    complex(dp), allocatable :: mat3(:,:)
-    real(dp) :: machine_eps
-
-    n_wann = size(w)
-    allocate(vec1(n_wann**2),vec2(n_wann**2),vec3(n_wann**2),vec4(n_wann**2))
-    allocate(mat3(n_wann,n_wann))
-
-    nmat1 = size(mat1,3)
-    nmat2 = size(mat2,3)
-
-    if (.not. allocated(x)) then
-        allocate(x(nmat1,nmat2))
-    endif
-    x = 0._dp
-
-    if (formula == 1) then
-        if (.not. present(eps)) stop 'you must provide epsilon'
-        do n=1,n_wann
-            do i=1,nmat1
-                do j=1,nmat2
-                    !Representing the delta function, using the Poisson kernel
-                    x(i,j) = x(i,j) + mat1(n,n,i) * mat2(n,n,j) * (-eps / ( eps**2 + (w(n)-Ef)**2 ) / pi)
-                end do
-            end do
-        end do
-        x = x * (eele) * hbar / (2*gam)
-
-    elseif (formula == 2) then
-        do n=1,n_wann
-            do m=1,n_wann
-                f = gam**2 / ( ((Ef-w(n))**2 + gam**2) * ((Ef-w(m))**2 + gam**2) )
-                do i=1,nmat1
-                    do j=1,nmat2
-                        x(i,j) = x(i,j) + dble(mat1(n,m,i)*mat2(m,n,j)) * (-f)
-                    end do
-                end do
-            end do
-        end do
-        x = x * (eele)*hbar/pi
-
-    elseif (formula == 3) then
-        if (.not. present(T)) stop 'you must provide T'
-        do n=1,n_wann
-            f = Fermi_Dirac_d1(w(n),Ef,T)
-            do i=1,nmat1
-                do j=1,nmat2
-                    x(i,j) = x(i,j) + mat1(n,n,i) * mat2(n,n,j) * f
-                end do
-            end do
-        end do
-        x = x * (eele) * hbar / (2*gam)
-
-    elseif (formula == 11) then
-        do n=1,n_wann
-            do m=1,n_wann
-                if ( n /= m) then
-                    if ((w(n) < Ef .and. w(m) > Ef)) then
-                        f =  (-( w(n) - w(m) ) ** 2.D0 + gam ** 2.D0 ) / ( ( ( w(n) - w(m) ) ** 2.D0 + gam ** 2.D0 ) ** 2.D0 )
-                        do i=1,nmat1
-                            do j=1,nmat2
-                                x(i,j) = x(i,j) + dimag(mat1(n,m,i)*mat2(m,n,j)) * f
-                            end do
-                        end do
-                    end if
-                endif
-            end do
-        end do
-        x = x * 2
-        x = x * eele * hbar
-
-    elseif (formula == 12) then
-        machine_eps = epsilon(machine_eps)
-        do n=1,n_wann
-            do m=1,n_wann
-                if ( n /= m) then
-                    !if w(n) == w(m) then f+f2+f3 = 0 so we can skip this
-                    !otherwise this would result in NaNs
-                    if ( abs(w(n)-w(m)) / abs(w(n)+w(m)) > zero_cutoff * machine_eps ) then
-                        f =  gam * (w(m)-w(n)) / ( ((Ef-w(n))**2 + gam**2) * ((Ef-w(m))**2 + gam**2) )
-                        f2 = 2 * gam / ( (w(n)-w(m)) * ((Ef-w(m))**2 + gam**2) )
-                        f3 = 2 / (w(n)-w(m))**2 * dimag(log((w(m)-Ef-ii*gam) / (w(n)-Ef-ii*gam)))
-                        do i=1,nmat1
-                            do j=1,nmat2
-                                x(i,j) = x(i,j) - dimag(mat1(n,m,i)*mat2(m,n,j)) * (f + f2 + f3)
-                            end do
-                        end do
-                    endif
-                endif
-            end do
-        end do
-        x = x * eele * hbar / (2*pi)
-
-    ! Real part without intra-band term (so, Drude peak is disregarded)
-    elseif (formula == 101) then
-        machine_eps = epsilon(machine_eps)
-        if (.not. present(omega)) then
-            stop 'frequency omega is undefined'
-        endif
-        if (omega < zero_cutoff * machine_eps) then
-            stop 'frequency omega is too small'
-        endif
-        do n=1,n_wann
-            if ( w(n) <= Ef ) then
-            ! n is an occupied state
-                do m=1,n_wann
-                    if ( w(m) > Ef ) then
-                    ! m is an unoccupied state
-                        f =  gam / (omega*( (omega -w(m)+w(n))**2 + gam**2 ))
-                        do i=1,nmat1
-                            do j=1,nmat2
-                                x(i,j) = x(i,j) + dreal(mat1(n,m,i)*mat2(m,n,j)) * f
-                            end do
-                        end do
-                    endif
-                enddo
-            endif
-        end do
-        x = x * (-eele) * hbar
-    ! Imaginary part
-    elseif (formula == 102) then
-        machine_eps = epsilon(machine_eps)
-        if (.not. present(omega)) then
-            stop 'frequency omega is undefined'
-        endif
-        if (omega < zero_cutoff * machine_eps) then
-            stop 'frequency omega is too small'
-        endif
-        do n=1,n_wann
-            if ( w(n) <= Ef ) then
-            ! n is an occupied state
-                do m=1,n_wann
-                    if ( w(m) > Ef ) then
-                    ! m is an unoccupied state
-                        f =  gam / (omega*( (omega + w(n) - w(m))**2 + gam**2 ))
-                        do i=1,nmat1
-                            do j=1,nmat2
-                                x(i,j) = x(i,j) + dimag(mat1(n,m,i)*mat2(m,n,j)) * f
-                            end do
-                        end do
-                    endif
-                enddo
-            endif
-        end do
-        x = x * (-eele) * hbar
-    ! Anothor formula for real-part interband optical conductivity
-    ! (heavier than 101, but more precise in low energy and finite gamma region)
-    elseif (formula == 103) then
-        machine_eps = epsilon(machine_eps)
-        if (.not. present(omega)) then
-            stop 'frequency omega is undefined'
-        endif
-        do n=1,n_wann
-            if ( w(n) <= Ef ) then
-            ! n is an occupied state
-                do m=1,n_wann
-                    if ( w(m) > Ef ) then
-                    ! m is an unoccupied state
-                        w_nm=w(n)-w(m)
-                        if ( abs(w_nm) / abs(w(n)+w(m)) > zero_cutoff * machine_eps ) then
-                            inv_w_nm=w_nm/(w_nm**2+gam**2)
-                            ! f = 1._dp/( w_nm * ( (omega + w_nm)**2 + gam**2 ) )
-                            ! f2= 1._dp/( w_nm * ( (omega - w_nm)**2 + gam**2 ) )
-                            f = inv_w_nm/( (omega - w_nm)**2 + gam**2 )
-                            f2= inv_w_nm/( (omega + w_nm)**2 + gam**2 )
-                            do i=1,nmat1
-                                do j=1,nmat2
-                                    x(i,j) = x(i,j) + f * ( (omega - w_nm)*dimag(mat2(n,m,j)*mat1(m,n,i)) - gam*dreal(mat2(n,m,j)*mat1(m,n,i)) ) &
-                                                    + f2* ( (omega + w_nm)*dimag(mat1(n,m,i)*mat2(m,n,j)) - gam*dreal(mat1(n,m,i)*mat2(m,n,j)) )
-                                end do
-                            end do
-                        endif
-                    endif
-                enddo
-            endif
-        end do
-        x = x * (-eele) * hbar
-    ! Anothor formula for imag-part interband optical conductivity
-    ! (heavier than 102, but more precise in low energy and finite gamma region)
-    elseif (formula == 104) then
-        machine_eps = epsilon(machine_eps)
-        if (.not. present(omega)) then
-            stop 'frequency omega is undefined'
-        endif
-        do n=1,n_wann
-            if ( w(n) <= Ef ) then
-            ! n is an occupied state
-                do m=1,n_wann
-                    if ( w(m) > Ef ) then
-                    ! m is an unoccupied state
-                        w_nm=w(n)-w(m)
-                        if ( abs(w_nm) / abs(w(n)+w(m)) > zero_cutoff * machine_eps ) then
-                            ! f = 1._dp/( w_nm * ( (omega + w_nm)**2 + gam**2 ) )
-                            ! f2= 1._dp/( w_nm * ( (omega - w_nm)**2 + gam**2 ) )
-                            inv_w_nm=w_nm/(w_nm**2+gam**2)
-                            f = inv_w_nm/( (omega - w_nm)**2 + gam**2 )
-                            f2= inv_w_nm/( (omega + w_nm)**2 + gam**2 )
-                            do i=1,nmat1
-                                do j=1,nmat2
-                                    x(i,j) = x(i,j) - f * ( (omega - w_nm)*dreal(mat2(n,m,j)*mat1(m,n,i)) + gam*dimag(mat2(n,m,j)*mat1(m,n,i)) ) &
-                                                    - f2* ( (omega + w_nm)*dreal(mat1(n,m,i)*mat2(m,n,j)) + gam*dimag(mat1(n,m,i)*mat2(m,n,j)) )
-                                end do
-                            end do
-                        endif
-                    endif
-                enddo
-            endif
-        end do
-        x = x * (-eele) * hbar
-    elseif (formula /= 0) then
-        stop 'wrong intraband switch'
-    endif
-
-
-end function
-
 subroutine linres_eval_all(par,w,mat1,mat2,n_op12,eps,T,zero_cutoff,X)
     !--------------------------------------------------------------------------
-    !Evaluates all the linear (first order) formulas for all parameters at once.
-    !The formulas are those of linres_eval, which is kept as the reference
-    !implementation (tests/unit/test_kernels compares the two).
+    !Evaluates all the linear (first order) formulas for all the parameters. The
+    !formulas themselves are in linres_formulas, this routine only does the sums
     !
-    !Every formula has the form
-    !   x(i,j) = sum_{n<m} [ Re z_nm(i,j) Wr(nm) + Im z_nm(i,j) Wi(nm) ] + diagonal terms,
-    !   z_nm(i,j) = mat1(n,m,i) mat2(m,n,j),
-    !where only the weights Wr, Wi depend on the formula, gamma, Ef and omega.
-    !The products z are thus formed once, and the sum over band pairs for all
-    !parameter sets is a matrix product (dgemm). Pairs are processed in blocks
-    !that fit in cache.
+    !   x_ij = sum_n Re(z_nn) F_diag(n) + sum_{n/=m} [ Re(z_nm) F_re(n,m) + Im(z_nm) F_im(n,m) ]
+    !   z_nm = mat1(n,m,i) mat2(m,n,j)
     !
-    !mat2 (velocity) is assumed Hermitian. For mat1 its Hermitian part is used,
-    !which is exact for the formulas that sum over all n,m (2, 12) and the same
-    !for all the others when mat1 is Hermitian, as all the operators here are.
+    !1. The matrices are Hermitian, so Re(z_nm) is symmetric and Im(z_nm) antisymmetric.
+    !   The sum thus needs only the pairs n < m, with
+    !       W_re = F_re(n,m) + F_re(m,n),  W_im = F_im(n,m) - F_im(m,n)
+    !2. z does not depend on the parameters and F not on the components i,j. With
+    !   z stored as a matrix P(pair,ij) and W as a matrix W(pair,parameter set), all
+    !   the results are obtained by one matrix product: x = P^T W.
+    !   This is done for blocks of nb pairs, which fit in cache.
+    !3. The results are distributed to the columns of X (1/gamma scaling, projections).
     !
-    !Formula 12: for w(n) -> w(m) the three terms of the formula diverge and
-    !cancel. For close levels the expansion of the sum is used instead, so that
-    !(nearly) degenerate pairs do not give numerical noise.
+    !For mat1 the Hermitian part is used; all the operators here are Hermitian.
     !
     !Args:
     !   par: formulas, gammas, Fermi levels, projections and omegas
     !   w: eigenvalues in ascending order
-    !   mat1(n,m,:): first operator; block j of size 3*(j-1)+1:3*(j-1)+n_op12
-    !       belongs to projection j
+    !   mat1(n,m,:): first operator; the components 3*(j-1)+1:3*(j-1)+n_op12
+    !       belong to projection j
     !   mat2(n,m,3): velocity
     !   n_op12: number of components of the first operator per projection
     !   eps, T, zero_cutoff: as in input_type
@@ -293,289 +56,242 @@ subroutine linres_eval_all(par,w,mat1,mat2,n_op12,eps,T,zero_cutoff,X)
     !--------------------------------------------------------------------------
     type(params_type), intent(in) :: par
     real(dp), intent(in) :: w(:)
-    complex(dp), intent(in), contiguous :: mat1(:,:,:), mat2(:,:,:)
+    complex(dp), intent(in) :: mat1(:,:,:), mat2(:,:,:)
     integer, intent(in) :: n_op12
     real(dp), intent(in) :: eps, T, zero_cutoff
     real(dp), intent(inout) :: X(:,:)
 
     integer, parameter :: nb = 512
-    type :: cfg_t
-        integer :: iform, formula, ief, igam, iomg, kind
-        real(dp) :: ef, gam, omg, pref
-        logical :: re, im, dia
-    end type
-    type(cfg_t), allocatable :: cfg(:)
+    type(eval_t), allocatable :: ev(:)
+    type(bands_t), allocatable :: bands(:)      !for each set of (Ef,gamma)
+    type(bands_t) :: bn, bm
+    real(dp), allocatable :: xs(:,:), P_re(:,:), P_im(:,:), W_re(:,:), W_im(:,:)
+    integer :: pn(nb), pm(nb)
+    integer :: n_bands, n1, n, m, i, j, q, np, s
+
+    call list_evaluations(par,eps,T,zero_cutoff,ev)
+    if (size(ev) == 0) return
+
+    n_bands = size(w)
+    n1 = size(mat1,3)
+    allocate(xs(n1*3,size(ev)), bands(maxval(ev%set)))
+    xs = 0._dp
+    do q=1,size(ev)
+        if (.not. allocated(bands(ev(q)%set)%E)) call set_bands(bands(ev(q)%set),w,ev(q)%p)
+    end do
+
+    !-------- n = m --------
+    allocate(P_re(n_bands,n1*3), W_re(n_bands,size(ev)))
+    do j=1,3
+        do i=1,n1
+            do n=1,n_bands
+                P_re(n,i+(j-1)*n1) = dble(mat1(n,n,i)*mat2(n,n,j))
+            end do
+        end do
+    end do
+    do q=1,size(ev)
+        call diagonal_formula(ev(q)%formula,ev(q)%p,bands(ev(q)%set),W_re(:,q))
+    end do
+    call add_product(n_bands,P_re,W_re,xs)
+    deallocate(P_re,W_re)
+
+    !-------- n < m, in blocks of pairs --------
+    allocate(P_re(nb,n1*3), P_im(nb,n1*3), W_re(nb,size(ev)), W_im(nb,size(ev)))
+    np = 0
+    do m=2,n_bands
+        do n=1,m-1
+            np = np + 1
+            pn(np) = n
+            pm(np) = m
+            if (np == nb .or. (n == n_bands-1 .and. m == n_bands)) then
+                s = 0
+                do q=1,size(ev)
+                    if (ev(q)%set /= s) then
+                        !energies etc. of the bands n and m of all the pairs
+                        s = ev(q)%set
+                        call select_bands(bands(s),pn(1:np),bn)
+                        call select_bands(bands(s),pm(1:np),bm)
+                    endif
+                    call pair_weights(ev(q),bn,bm,W_re(:np,q),W_im(:np,q))
+                end do
+                call pair_products(mat1,mat2,pn(1:np),pm(1:np),P_re,P_im)
+                call add_product(np,P_re,W_re,xs)
+                call add_product(np,P_im,W_im,xs)
+                np = 0
+            endif
+        end do
+    end do
+
+    call distribute(par,ev,xs,n_op12,X)
+end subroutine
+
+subroutine list_evaluations(par,eps,T,zero_cutoff,ev)
+    !--------------------------------------------------------------------------
+    !The formulas and parameters that have to be evaluated. Formulas that scale as
+    !1/gamma are evaluated only for the first gamma, formulas that do not depend
+    !on omega only for the first omega.
+    !--------------------------------------------------------------------------
+    type(params_type), intent(in) :: par
+    real(dp), intent(in) :: eps, T, zero_cutoff
+    type(eval_t), allocatable, intent(out) :: ev(:)
+
     type(formula_spec_t) :: fs
-    integer :: n, m, n1, i, j, c, l, i1, i2, i3, i4, i5, q, ncfg, np, n0, nn, nr, ni, nd, ncol
-    integer :: g1, g2, o1, o2, par5(5)
-    logical :: need_re, need_im
-    integer, allocatable :: colr(:), coli(:), cold(:), pn(:), pm(:)
-    real(dp), allocatable :: Pr(:,:), Pi_(:,:), Wr(:,:), Wi(:,:), Xs(:,:), Pd(:,:), Wd(:,:)
-    real(dp), allocatable :: ar(:,:), ai(:,:), br(:,:), bi(:,:), wn(:), wm(:), lor(:,:), th(:,:)
-    real(dp), allocatable :: wr1(:), wi1(:)
-    real(dp) :: scale
+    integer :: i1, i2, i3, i5, n_omg, ne
 
-    n1 = size(w)
-    ncol = size(mat1,3)*3
-
-    !-------- list of the distinct evaluations --------
-    allocate(cfg(par%n_formulas*par%n_Efs*par%n_gammas*par%n_omegas))
-    ncfg = 0
-    do i1=1,par%n_formulas
-        fs = get_formula_spec(par%formulas(i1))
-        if (.not. fs%valid .or. fs%kernel /= KERNEL_LINRES) cycle
-        g2 = par%n_gammas
-        if (fs%gamma_kind == GAMMA_INV) g2 = 1
-        o2 = 1
-        if (fs%gamma_kind == GAMMA_OMEGA) o2 = par%n_omegas
-        do i2=1,par%n_Efs
-            do i3=1,g2
-                do i5=1,o2
-                    ncfg = ncfg + 1
-                    associate (c1 => cfg(ncfg))
-                    c1%iform = i1; c1%formula = fs%id; c1%kind = fs%gamma_kind
-                    c1%ief = i2; c1%igam = i3; c1%iomg = i5
-                    c1%ef = par%Efs(i2); c1%gam = par%gammas(i3); c1%omg = par%omegas(i5)
-                    c1%re = any(fs%id == [2,101,103,104])
-                    c1%im = any(fs%id == [11,12,102,103,104])
-                    c1%dia = any(fs%id == [1,2,3])
-                    select case (fs%id)
-                    case (1,3);     c1%pref = eele*hbar/(2*c1%gam)
-                    case (2);       c1%pref = eele*hbar/pi
-                    case (11);      c1%pref = 2*eele*hbar
-                    case (12);      c1%pref = eele*hbar/(2*pi)
-                    case (101:104); c1%pref = -eele*hbar
-                        if (fs%id <= 102 .and. c1%omg < zero_cutoff*epsilon(1._dp)) stop 'frequency omega is too small'
-                    case default;   stop 'linres_eval_all: formula not implemented'
-                    end select
-                    end associate
+    allocate(ev(par%n_formulas*par%n_Efs*par%n_gammas*par%n_omegas))
+    ne = 0
+    do i2=1,par%n_Efs
+        do i3=1,par%n_gammas
+            do i1=1,par%n_formulas
+                fs = get_formula_spec(par%formulas(i1))
+                if (.not. fs%valid .or. fs%kernel /= KERNEL_LINRES) cycle
+                if (fs%gamma_kind == GAMMA_INV .and. i3 > 1) cycle
+                n_omg = merge(par%n_omegas, 1, fs%gamma_kind == GAMMA_OMEGA)
+                do i5=1,n_omg
+                    ne = ne + 1
+                    ev(ne)%formula = fs%id
+                    ev(ne)%gamma_kind = fs%gamma_kind
+                    ev(ne)%pairs = fs%pairs
+                    ev(ne)%ind = [i1,i2,i3,i5]
+                    ev(ne)%set = (i2-1)*par%n_gammas + i3
+                    ev(ne)%p = param_t(Ef=par%Efs(i2), gam=par%gammas(i3), omega=par%omegas(i5), &
+                        eps=eps, T=T, zero_cutoff=zero_cutoff)
+                    if (any(fs%id == [101,102]) .and. par%omegas(i5) < zero_cutoff*epsilon(1._dp)) &
+                        stop 'frequency omega is too small'
                 end do
             end do
         end do
     end do
-    if (ncfg == 0) return
+    ev = ev(1:ne)
+end subroutine
 
-    allocate(colr(ncfg), coli(ncfg), cold(ncfg), Xs(ncol,ncfg))
-    colr = pack([(i,i=1,ncfg)], cfg(1:ncfg)%re, [(0,i=1,ncfg)])
-    coli = pack([(i,i=1,ncfg)], cfg(1:ncfg)%im, [(0,i=1,ncfg)])
-    cold = pack([(i,i=1,ncfg)], cfg(1:ncfg)%dia, [(0,i=1,ncfg)])
-    nr = count(cfg(1:ncfg)%re); ni = count(cfg(1:ncfg)%im); nd = count(cfg(1:ncfg)%dia)
-    need_re = nr > 0; need_im = ni > 0
-    Xs = 0._dp
+subroutine select_bands(b,ind,b_sel)
+    !b_sel = the bands ind(:) of b
+    type(bands_t), intent(in) :: b
+    integer, intent(in) :: ind(:)
+    type(bands_t), intent(inout) :: b_sel
+    b_sel%E = b%E(ind)
+    b_sel%L = b%L(ind)
+    b_sel%theta = b%theta(ind)
+end subroutine
 
-    !-------- diagonal terms --------
-    if (nd > 0) then
-        allocate(Pd(n1,ncol), Wd(n1,nd))
-        c = 0
-        do j=1,3
-            do i=1,ncol/3
-                c = c + 1
-                do n=1,n1
-                    Pd(n,c) = dble(mat1(n,n,i)*mat2(n,n,j))
-                end do
+subroutine pair_weights(ev,n,m,W_re,W_im)
+    !weights of the pairs of bands (n,m), with the terms (n,m) and (m,n) combined
+    type(eval_t), intent(in) :: ev
+    type(bands_t), intent(in) :: n, m
+    real(dp), intent(out) :: W_re(:), W_im(:)
+
+    real(dp), dimension(size(W_re)) :: re_mn, im_mn
+
+    call pair_formula(ev%formula,ev%p,n,m,W_re,W_im)
+    select case (ev%pairs)
+    case (PAIRS_ALL)
+        call pair_formula(ev%formula,ev%p,m,n,re_mn,im_mn)
+        W_re = W_re + re_mn
+        W_im = W_im - im_mn
+    case (PAIRS_SYMMETRIC)
+        W_re = 2*W_re
+        W_im = 2*W_im
+    case (PAIRS_OCC_EMPTY)
+        !E_n <= E_m, so the term (m,n) is zero
+    end select
+end subroutine
+
+subroutine pair_products(mat1,mat2,pn,pm,P_re,P_im)
+    !real and imaginary parts of z_nm = mat1(n,m,i) mat2(m,n,j) for the pairs (pn,pm)
+    complex(dp), intent(in) :: mat1(:,:,:), mat2(:,:,:)
+    integer, intent(in) :: pn(:), pm(:)
+    real(dp), intent(inout) :: P_re(:,:), P_im(:,:)
+
+    real(dp), dimension(size(pn),size(mat1,3)) :: a_re, a_im
+    real(dp), dimension(size(pn)) :: v_re, v_im
+    complex(dp) :: a
+    integer :: i, j, p, c
+
+    do i=1,size(mat1,3)
+        do p=1,size(pn)
+            a = 0.5_dp*(mat1(pn(p),pm(p),i) + conjg(mat1(pm(p),pn(p),i)))
+            a_re(p,i) = dble(a)
+            a_im(p,i) = aimag(a)
+        end do
+    end do
+    c = 0
+    do j=1,3
+        do p=1,size(pn)
+            v_re(p) =  dble(mat2(pn(p),pm(p),j))
+            v_im(p) = -aimag(mat2(pn(p),pm(p),j))    !mat2(m,n) = conjg(mat2(n,m))
+        end do
+        do i=1,size(mat1,3)
+            c = c + 1
+            do p=1,size(pn)
+                P_re(p,c) = a_re(p,i)*v_re(p) - a_im(p,i)*v_im(p)
+                P_im(p,c) = a_re(p,i)*v_im(p) + a_im(p,i)*v_re(p)
             end do
         end do
-        do q=1,nd
-            associate (c1 => cfg(cold(q)))
-            select case (c1%formula)
-            case (1)
-                Wd(:,q) = -eps/(eps**2 + (w-c1%ef)**2)/pi
-            case (2)
-                Wd(:,q) = -c1%gam**2/((w-c1%ef)**2 + c1%gam**2)**2
-            case (3)
-                do n=1,n1
-                    Wd(n,q) = Fermi_Dirac_d1(w(n),c1%ef,T)
-                end do
-            end select
-            end associate
-        end do
-        call add_product(n1,Pd,n1,Wd,nd,cold)
-    endif
+    end do
+end subroutine
 
-    !-------- pairs n < m --------
-    if ((need_re .or. need_im) .and. n1 > 1) then
-        !band-resolved quantities for every (Ef,gamma): Lorentzian and phase
-        allocate(lor(n1,ncfg), th(n1,ncfg))
-        do q=1,ncfg
-            if (.not. any(cfg(q)%formula == [2,12])) cycle
-            lor(:,q) = 1._dp/((w-cfg(q)%ef)**2 + cfg(q)%gam**2)
-            if (cfg(q)%formula == 12) th(:,q) = atan2(-cfg(q)%gam,w-cfg(q)%ef)
-        end do
-        allocate(pn(nb), pm(nb), wn(nb), wm(nb), ar(nb,ncol/3), ai(nb,ncol/3), br(nb,3), bi(nb,3))
-        allocate(wr1(nb), wi1(nb))
-        if (need_re) allocate(Pr(nb,ncol), Wr(nb,nr))
-        if (need_im) allocate(Pi_(nb,ncol), Wi(nb,ni))
+subroutine add_product(n,P,W,xs)
+    !xs = xs + P^T W, with the first n rows of P and W. Columns of W that are zero
+    !(e.g. W_im for a formula that has only F_re) are skipped. W is overwritten.
+    integer, intent(in) :: n
+    real(dp), intent(in), contiguous :: P(:,:)
+    real(dp), intent(inout), contiguous :: W(:,:)
+    real(dp), intent(inout) :: xs(:,:)
 
-        np = 0
-        do m=2,n1
-            n0 = 1
-            do while (n0 <= m-1)
-                nn = min(m-n0,nb-np)
-                do n=n0,n0+nn-1
-                    pn(np+n-n0+1) = n
-                    pm(np+n-n0+1) = m
-                end do
-                np = np + nn
-                n0 = n0 + nn
-                if (np == nb) call do_block()
-            end do
-        end do
-        if (np > 0) call do_block()
-    endif
+    real(dp) :: x1(size(xs,1),size(W,2))
+    integer :: cols(size(W,2)), q, nc
 
-    !-------- distribute over the parameters --------
-    do q=1,ncfg
-        associate (c1 => cfg(q))
-        Xs(:,q) = Xs(:,q)*c1%pref
-        g1 = c1%igam; g2 = c1%igam
-        if (c1%kind == GAMMA_INV) g2 = par%n_gammas
-        o1 = c1%iomg; o2 = c1%iomg
-        if (c1%kind /= GAMMA_OMEGA) o2 = par%n_omegas
-        do i3=g1,g2
+    !move the nonzero columns to the front
+    nc = 0
+    do q=1,size(W,2)
+        if (all(W(1:n,q) == 0._dp)) cycle
+        nc = nc + 1
+        cols(nc) = q
+        if (nc < q) W(1:n,nc) = W(1:n,q)
+    end do
+    if (nc == 0) return
+
+    call dgemm('T','N',size(xs,1),nc,n,1._dp,P,size(P,1),W,size(W,1),0._dp,x1,size(xs,1))
+    do q=1,nc
+        xs(:,cols(q)) = xs(:,cols(q)) + x1(:,q)
+    end do
+end subroutine
+
+subroutine distribute(par,ev,xs,n_op12,X)
+    !copies the results to the columns of X for all gammas, projections and omegas
+    type(params_type), intent(in) :: par
+    type(eval_t), intent(in) :: ev(:)
+    real(dp), intent(in) :: xs(:,:)
+    integer, intent(in) :: n_op12
+    real(dp), intent(inout) :: X(:,:)
+
+    integer :: q, i1, i2, i3, i4, i5, i, j, l, n1, gam_range(2), omg_range(2)
+    real(dp) :: scale
+
+    n1 = size(xs,1)/3
+    do q=1,size(ev)
+        i1 = ev(q)%ind(1)
+        i2 = ev(q)%ind(2)
+        gam_range = ev(q)%ind(3)
+        if (ev(q)%gamma_kind == GAMMA_INV) gam_range = [1,par%n_gammas]
+        omg_range = ev(q)%ind(4)
+        if (ev(q)%gamma_kind /= GAMMA_OMEGA) omg_range = [1,par%n_omegas]
+        do i3=gam_range(1),gam_range(2)
             scale = 1._dp
-            if (c1%kind == GAMMA_INV) scale = c1%gam/par%gammas(i3)
+            if (ev(q)%gamma_kind == GAMMA_INV) scale = ev(q)%p%gam/par%gammas(i3)
             do i4=1,par%n_projs
-                do i5=o1,o2
-                    par5 = [c1%iform,c1%ief,i3,i4,i5]
-                    l = par%get_r(par5)
+                do i5=omg_range(1),omg_range(2)
+                    l = par%get_r([i1,i2,i3,i4,i5])
                     do j=1,3
                         do i=1,n_op12
-                            X(i+n_op12*(j-1),l) = scale*Xs((j-1)*(ncol/3)+(i4-1)*3+i,q)
+                            X(i+n_op12*(j-1),l) = scale*xs((j-1)*n1+(i4-1)*3+i,q)
                         end do
                     end do
                 end do
             end do
         end do
-        end associate
     end do
-
-contains
-
-    subroutine add_product(nrow,P,ldp,Wt,nw,cols)
-        !Xs(:,cols) += P^T Wt
-        integer, intent(in) :: nrow, ldp, nw, cols(:)
-        real(dp), intent(in) :: P(ldp,*), Wt(ldp,*)
-        real(dp) :: tmp(ncol,nw)
-        integer :: s1
-        call dgemm('T','N',ncol,nw,nrow,1._dp,P,ldp,Wt,ldp,0._dp,tmp,ncol)
-        do s1=1,nw
-            Xs(:,cols(s1)) = Xs(:,cols(s1)) + tmp(:,s1)
-        end do
-    end subroutine
-
-    subroutine do_block()
-        integer :: p, qq
-        complex(dp) :: z
-
-        do p=1,np
-            wn(p) = w(pn(p)); wm(p) = w(pm(p))
-        end do
-        do i=1,ncol/3
-            do p=1,np
-                z = 0.5_dp*(mat1(pn(p),pm(p),i) + conjg(mat1(pm(p),pn(p),i)))
-                ar(p,i) = dble(z); ai(p,i) = aimag(z)
-            end do
-        end do
-        do j=1,3
-            !mat2(m,n) = conjg(mat2(n,m))
-            do p=1,np
-                z = mat2(pn(p),pm(p),j)
-                br(p,j) = dble(z); bi(p,j) = -aimag(z)
-            end do
-        end do
-        do j=1,3
-            do i=1,ncol/3
-                c = (j-1)*(ncol/3) + i
-                if (need_re) Pr(1:np,c) = ar(1:np,i)*br(1:np,j) - ai(1:np,i)*bi(1:np,j)
-                if (need_im) Pi_(1:np,c) = ar(1:np,i)*bi(1:np,j) + ai(1:np,i)*br(1:np,j)
-            end do
-        end do
-
-        do qq=1,ncfg
-            if (cfg(qq)%re .or. cfg(qq)%im) then
-                call weights(qq)
-                if (cfg(qq)%re) Wr(1:np,findloc(colr(1:nr),qq,1)) = wr1(1:np)
-                if (cfg(qq)%im) Wi(1:np,findloc(coli(1:ni),qq,1)) = wi1(1:np)
-            endif
-        end do
-        if (need_re) call add_product(np,Pr,nb,Wr,nr,colr)
-        if (need_im) call add_product(np,Pi_,nb,Wi,ni,coli)
-        np = 0
-    end subroutine
-
-    subroutine weights(qq)
-        !weights wr1, wi1 of the pairs of the current block for parameter set qq.
-        !w is ascending, so occupied-empty pairs always have n occupied, m empty.
-        integer, intent(in) :: qq
-        integer :: p
-        real(dp) :: Ef, g, om, h, h2, r2, d, xm, l1, ls, big, small, cut, x2, g2
-        real(dp) :: iw, f, f2, a, b
-
-        Ef = cfg(qq)%ef; g = cfg(qq)%gam; om = cfg(qq)%omg
-        g2 = g**2
-        cut = zero_cutoff*epsilon(1._dp)
-        select case (cfg(qq)%formula)
-        case (2)
-            do p=1,np
-                wr1(p) = -2*g2*lor(pn(p),qq)*lor(pm(p),qq)
-            end do
-        case (11)
-            do p=1,np
-                d = (wn(p)-wm(p))**2
-                wi1(p) = merge((g2-d)/(d+g2)**2, 0._dp, wn(p) < Ef .and. wm(p) > Ef)
-            end do
-        case (12)
-            do p=1,np
-                h = wm(p) - wn(p)
-                h2 = h*h
-                l1 = lor(pn(p),qq)*lor(pm(p),qq)
-                !exact expression (sum of the nm and mn terms)
-                ls = lor(pn(p),qq) + lor(pm(p),qq)
-                d = max(h,tiny(1._dp)**0.25_dp)
-                big = 2*g*(h*l1 - ls/d) + 4*(th(pm(p),qq)-th(pn(p),qq))/(d*d)
-                !expansion in h around the middle of the two levels
-                xm = 0.5_dp*(wn(p)+wm(p)) - Ef
-                x2 = xm*xm
-                r2 = 1._dp/(x2 + g2)
-                small = 2*g*h*l1 - g*h*r2**3*( (6*x2-2*g2)/3 &
-                    + h2*r2**2*(5*x2*x2-10*x2*g2+g2*g2)/5 )
-                f = merge(small, big, h2*r2 < 1.0e-3_dp)
-                wi1(p) = merge(-f, 0._dp, h > cut*abs(wn(p)+wm(p)))
-            end do
-        case (101)
-            do p=1,np
-                wr1(p) = merge(g/(om*((om-wm(p)+wn(p))**2 + g2)), 0._dp, wn(p) <= Ef .and. wm(p) > Ef)
-            end do
-        case (102)
-            do p=1,np
-                wi1(p) = merge(g/(om*((om-wm(p)+wn(p))**2 + g2)), 0._dp, wn(p) <= Ef .and. wm(p) > Ef)
-            end do
-        case (103,104)
-            do p=1,np
-                h = wn(p) - wm(p)
-                iw = h/(h*h + g2)
-                f  = iw/((om-h)**2 + g2)
-                f2 = iw/((om+h)**2 + g2)
-                a = -g*(f + f2)
-                b = f2*(om+h) - f*(om-h)
-                if (.not. (wn(p) <= Ef .and. wm(p) > Ef .and. abs(h) > cut*abs(wn(p)+wm(p)))) then
-                    a = 0._dp
-                    b = 0._dp
-                endif
-                if (cfg(qq)%formula == 103) then
-                    wr1(p) = a
-                    wi1(p) = b
-                else
-                    wr1(p) = -(f*(om-h) + f2*(om+h))
-                    wi1(p) = g*(f - f2)
-                    if (a == 0._dp) then
-                        wr1(p) = 0._dp
-                        wi1(p) = 0._dp
-                    endif
-                endif
-            end do
-        end select
-    end subroutine
 end subroutine
 
 recursive function boltzmann2_eval(Ef,w,mat1,vmat,T,formula,curv) result(x)

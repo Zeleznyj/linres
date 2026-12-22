@@ -11,13 +11,15 @@ use constants, only: dp, ii, eele, hbar, pi
 use test_utils
 use input, only: params_type, projs_type
 use rspace_ft, only: rspace_ft_t
-use response_kernels, only: linres_eval, linres_eval_all
+use response_kernels, only: linres_eval_all
+use reference_formulas, only: linres_eval
 use eval_k_helpers, only: mat_ele
 use openmx_pao_model_mod, only: openmx_pao_model
 implicit none
 integer :: ierr
 
 call mpi_init(ierr)
+call fixed_seed()
 call init_tests('optimized per-k routines vs reference')
 call test_ft(.true.)
 call test_ft(.false.)
@@ -29,6 +31,13 @@ call mpi_finalize(ierr)
 call finish_tests()
 
 contains
+
+subroutine fixed_seed()
+    !the same random numbers in every run
+    integer :: n, i
+    call random_seed(size=n)
+    call random_seed(put=[(12345+37*i, i=1,n)])
+end subroutine
 
 subroutine test_ft(lower)
     logical, intent(in) :: lower
@@ -141,7 +150,7 @@ subroutine test_all_formulas()
         p = par%get(l)
         f = par%formulas(p(1))
         ref = linres_eval(par%gammas(p(3)),par%Efs(p(2)),w,m1(:,:,3*(p(4)-1)+1:3*p(4)),v,f,zc,eps,T,par%omegas(p(5)))
-        call assert_close_arr(X(:,l),reshape(ref,[9]),'linres_eval_all == linres_eval, formula '//achar(48+mod(f,10)), &
+        call assert_close_arr(X(:,l),reshape(ref,[9]),'linres_eval_all == linres_eval, formula '//achar(48+f/100)//achar(48+mod(f/10,10))//achar(48+mod(f,10)), &
             rtol=1.0e-10_dp,atol=1.0e-10_dp*maxval(abs(ref)))
     end do
 end subroutine

@@ -244,6 +244,8 @@ subroutine read_input(inp)
     real(dp) :: omega_min,omega_max,omg
     real(dp), allocatable :: omegas(:)
     real(dp), allocatable :: zaxis(:),xaxis(:),yaxis(:)
+    logical, allocatable :: interband(:)
+    type(formula_spec_t) :: fspec
 
     json = parse_input()
 
@@ -473,7 +475,12 @@ subroutine read_input(inp)
         if (.not. found) then
             !default: the interband formulas. For the Fermi surface ones refinement does
             !not converge faster than the uniform grid.
-            inp%adaptive%formulas = pack(formulas,formulas == 11 .or. formulas == 12 .or. formulas > 100)
+            allocate(interband(size(formulas)))
+            do i=1,size(formulas)
+                fspec = get_formula_spec(formulas(i))
+                interband(i) = fspec%interband
+            end do
+            inp%adaptive%formulas = pack(formulas,interband)
             if (size(inp%adaptive%formulas) == 0) inp%adaptive%formulas = formulas
         endif
     endif

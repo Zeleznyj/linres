@@ -7,7 +7,8 @@ program test_kernels
 use constants, only: dp, eele, hbar, pi
 use test_utils
 use funcs, only: Fermi_Dirac_d1, Fermi_Dirac_d2
-use response_kernels, only: linres_eval, boltzmann2_eval
+use response_kernels, only: boltzmann2_eval
+use reference_formulas, only: linres_eval
 implicit none
 
 complex(dp), parameter :: ii = (0.0_dp,1.0_dp)
