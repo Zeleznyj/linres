@@ -17,8 +17,9 @@ module linres_formulas
 !formula is added.
 !
 !How to add a formula:
-!   1. add a row to get_formula_spec in formula_specs.f90 (leave out `pairs` at first;
-!      it only avoids some work and can be added once the formula is tested)
+!   1. add a row to get_formula_spec in formula_specs.f90 (leave out `pairs` and
+!      `parts` at first; they only make it faster and can be added once the formula
+!      is tested)
 !   2. add a case with F_re and/or F_im to pair_formula below, and/or a case with
 !      F_diag to diagonal_formula if there are terms with n = m
 !   3. add the plain double loop to tests/unit/reference_formulas.f90 and the
@@ -116,7 +117,9 @@ subroutine pair_formula(formula,p,n,m,F_re,F_im)
 
     !interband, full expression with gamma
     case (12)
-        F_im = -eele*hbar/(2*pi) * formula_12_bracket(p,n,m)
+        F_im = -eele*hbar/(2*pi) * &
+            formula_12_bracket(n%E, m%E, n%L, m%L, n%theta, m%theta, p%Ef, p%gam)
+        F_im = merge(F_im, 0._dp, is_split(p,n,m))
 
     !optical conductivity, real part, without the Drude term
     case (101)
@@ -148,7 +151,7 @@ subroutine pair_formula(formula,p,n,m,F_re,F_im)
     end select
 end subroutine
 
-function formula_12_bracket(p,n,m) result(F)
+elemental function formula_12_bracket(E_n,E_m,L_n,L_m,theta_n,theta_m,Ef,gam) result(F)
     !--------------------------------------------------------------------------
     !Formula 12 in its usual form is
     !
@@ -168,30 +171,27 @@ function formula_12_bracket(p,n,m) result(F)
     !
     !   F = gam h L_n L_m - h g''/6 - h^3 g''''/240
     !--------------------------------------------------------------------------
-    type(param_t), intent(in) :: p
-    type(bands_t), intent(in) :: n, m
-    real(dp) :: F(size(n%E))
+    real(dp), intent(in) :: E_n, E_m, L_n, L_m, theta_n, theta_m, Ef, gam
+    real(dp) :: F
 
-    real(dp), dimension(size(n%E)) :: h, inv_h, x2, L, d2g_6, d4g_240, expansion, exact
-    logical, dimension(size(n%E)) :: close
-    real(dp) :: g2
+    real(dp) :: h, inv_h, x2, g2, L, d2g_6, d4g_240, expansion, exact
+    logical :: close
 
-    g2 = p%gam**2
-    h  = m%E - n%E
-    x2 = (0.5_dp*(n%E + m%E) - p%Ef)**2
+    g2 = gam**2
+    h  = E_m - E_n
+    x2 = (0.5_dp*(E_n + E_m) - Ef)**2
     L  = 1/(x2 + g2)
-    close = h**2 * L < 1.0e-4_dp     !where the errors of both expressions are smallest
+    close = h**2 * L < 1.0e-4_dp        !where the errors of both expressions are smallest
 
     !second and fourth derivative of g, divided by 6 and 240, in the middle of the two levels
-    d2g_6   = p%gam/3  * (3*x2 - g2) * L**3
-    d4g_240 = p%gam/10 * (5*x2**2 - 10*x2*g2 + g2**2) * L**5
+    d2g_6   = gam/3  * (3*x2 - g2) * L**3
+    d4g_240 = gam/10 * (5*x2**2 - 10*x2*g2 + g2**2) * L**5
     expansion = - h*d2g_6 - h**3*d4g_240
 
     inv_h = 1/merge(1._dp, h, close)    !merge: no division by zero for equal energies
-    exact = inv_h * (2*inv_h*(m%theta - n%theta) - p%gam*(n%L + m%L))
+    exact = inv_h * (2*inv_h*(theta_m - theta_n) - gam*(L_n + L_m))
 
-    F = p%gam*h*n%L*m%L + merge(expansion, exact, close)
-    F = merge(F, 0._dp, is_split(p,n,m))
+    F = gam*h*L_n*L_m + merge(expansion, exact, close)
 end function
 
 pure function is_split(p,n,m)

@@ -8,7 +8,8 @@ use constants
 use input, only: input_type, params_type
 use funcs, only: Fermi_Dirac_d1, Fermi_Dirac_d2
 use formula_specs, only: get_formula_spec, formula_spec_t, KERNEL_LINRES, &
-    GAMMA_INV, GAMMA_OMEGA, PAIRS_ALL, PAIRS_SYMMETRIC, PAIRS_OCC_EMPTY
+    GAMMA_INV, GAMMA_OMEGA, PAIRS_ALL, PAIRS_SYMMETRIC, PAIRS_OCC_EMPTY, &
+    PARTS_RE, PARTS_IM
 use linres_formulas, only: param_t, bands_t, set_bands, diagonal_formula, pair_formula
 implicit none
 private
@@ -16,9 +17,10 @@ public :: linres_eval_all, boltzmann2_eval, boltzmann2_surface_eval, inter_eval2
           spectral_function
 
 !one evaluation of a formula: ind = indices of formula, Ef, gamma, omega in params_type,
-!set = number of the (Ef,gamma) combination
+!set = number of the (Ef,gamma) combination, col_re/col_im = column in the weights of the
+!real and imaginary parts (0: not used by the formula)
 type :: eval_t
-    integer :: formula, gamma_kind, pairs, ind(4), set
+    integer :: formula, gamma_kind, pairs, ind(4), set, col_re, col_im
     type(param_t) :: p
 end type
 
@@ -38,7 +40,8 @@ subroutine linres_eval_all(par,w,mat1,mat2,n_op12,eps,T,zero_cutoff,X)
     !2. z does not depend on the parameters and F not on the components i,j. With
     !   z stored as a matrix P(pair,ij) and W as a matrix W(pair,parameter set), all
     !   the results are obtained by one matrix product: x = P^T W.
-    !   This is done for blocks of nb pairs, which fit in cache.
+    !   This is done for blocks of nb pairs, which fit in cache, and separately for
+    !   the real and imaginary parts (most formulas use only one of them).
     !3. The results are distributed to the columns of X (1/gamma scaling, projections).
     !
     !For mat1 the Hermitian part is used; all the operators here are Hermitian.
@@ -65,17 +68,18 @@ subroutine linres_eval_all(par,w,mat1,mat2,n_op12,eps,T,zero_cutoff,X)
     type(eval_t), allocatable :: ev(:)
     type(bands_t), allocatable :: bands(:)      !for each set of (Ef,gamma)
     type(bands_t) :: bn, bm
-    real(dp), allocatable :: xs(:,:), P_re(:,:), P_im(:,:), W_re(:,:), W_im(:,:)
+    real(dp), allocatable :: xs(:,:), xs_re(:,:), xs_im(:,:), P_re(:,:), P_im(:,:), W_re(:,:), W_im(:,:)
     integer :: pn(nb), pm(nb)
-    integer :: n_bands, n1, n, m, i, j, q, np, s
+    integer :: n_bands, n1, n, m, i, j, q, np, s, n_re, n_im
 
     call list_evaluations(par,eps,T,zero_cutoff,ev)
     if (size(ev) == 0) return
 
     n_bands = size(w)
     n1 = size(mat1,3)
-    allocate(xs(n1*3,size(ev)), bands(maxval(ev%set)))
-    xs = 0._dp
+    n_re = maxval(ev%col_re)
+    n_im = maxval(ev%col_im)
+    allocate(xs(n1*3,size(ev)), xs_re(n1*3,n_re), xs_im(n1*3,n_im), bands(maxval(ev%set)))
     do q=1,size(ev)
         if (.not. allocated(bands(ev(q)%set)%E)) call set_bands(bands(ev(q)%set),w,ev(q)%p)
     end do
@@ -92,11 +96,14 @@ subroutine linres_eval_all(par,w,mat1,mat2,n_op12,eps,T,zero_cutoff,X)
     do q=1,size(ev)
         call diagonal_formula(ev(q)%formula,ev(q)%p,bands(ev(q)%set),W_re(:,q))
     end do
+    xs = 0._dp
     call add_product(n_bands,P_re,W_re,xs)
     deallocate(P_re,W_re)
 
     !-------- n < m, in blocks of pairs --------
-    allocate(P_re(nb,n1*3), P_im(nb,n1*3), W_re(nb,size(ev)), W_im(nb,size(ev)))
+    allocate(P_re(nb,n1*3), P_im(nb,n1*3), W_re(nb,n_re), W_im(nb,n_im))
+    xs_re = 0._dp
+    xs_im = 0._dp
     np = 0
     do m=2,n_bands
         do n=1,m-1
@@ -112,16 +119,20 @@ subroutine linres_eval_all(par,w,mat1,mat2,n_op12,eps,T,zero_cutoff,X)
                         call select_bands(bands(s),pn(1:np),bn)
                         call select_bands(bands(s),pm(1:np),bm)
                     endif
-                    call pair_weights(ev(q),bn,bm,W_re(:np,q),W_im(:np,q))
+                    call pair_weights(ev(q),bn,bm,np,W_re,W_im)
                 end do
-                call pair_products(mat1,mat2,pn(1:np),pm(1:np),P_re,P_im)
-                call add_product(np,P_re,W_re,xs)
-                call add_product(np,P_im,W_im,xs)
+                call pair_products(mat1,mat2,pn(1:np),pm(1:np),n_re > 0,n_im > 0,P_re,P_im)
+                call add_product(np,P_re,W_re,xs_re)
+                call add_product(np,P_im,W_im,xs_im)
                 np = 0
             endif
         end do
     end do
 
+    do q=1,size(ev)
+        if (ev(q)%col_re > 0) xs(:,q) = xs(:,q) + xs_re(:,ev(q)%col_re)
+        if (ev(q)%col_im > 0) xs(:,q) = xs(:,q) + xs_im(:,ev(q)%col_im)
+    end do
     call distribute(par,ev,xs,n_op12,X)
 end subroutine
 
@@ -136,10 +147,12 @@ subroutine list_evaluations(par,eps,T,zero_cutoff,ev)
     type(eval_t), allocatable, intent(out) :: ev(:)
 
     type(formula_spec_t) :: fs
-    integer :: i1, i2, i3, i5, n_omg, ne
+    integer :: i1, i2, i3, i5, n_omg, ne, n_re, n_im
 
     allocate(ev(par%n_formulas*par%n_Efs*par%n_gammas*par%n_omegas))
     ne = 0
+    n_re = 0
+    n_im = 0
     do i2=1,par%n_Efs
         do i3=1,par%n_gammas
             do i1=1,par%n_formulas
@@ -152,6 +165,16 @@ subroutine list_evaluations(par,eps,T,zero_cutoff,ev)
                     ev(ne)%formula = fs%id
                     ev(ne)%gamma_kind = fs%gamma_kind
                     ev(ne)%pairs = fs%pairs
+                    ev(ne)%col_re = 0
+                    ev(ne)%col_im = 0
+                    if (fs%parts /= PARTS_IM) then
+                        n_re = n_re + 1
+                        ev(ne)%col_re = n_re
+                    endif
+                    if (fs%parts /= PARTS_RE) then
+                        n_im = n_im + 1
+                        ev(ne)%col_im = n_im
+                    endif
                     ev(ne)%ind = [i1,i2,i3,i5]
                     ev(ne)%set = (i2-1)*par%n_gammas + i3
                     ev(ne)%p = param_t(Ef=par%Efs(i2), gam=par%gammas(i3), omega=par%omegas(i5), &
@@ -175,32 +198,38 @@ subroutine select_bands(b,ind,b_sel)
     b_sel%theta = b%theta(ind)
 end subroutine
 
-subroutine pair_weights(ev,n,m,W_re,W_im)
-    !weights of the pairs of bands (n,m), with the terms (n,m) and (m,n) combined
+subroutine pair_weights(ev,n,m,np,W_re,W_im)
+    !weights of the np pairs of bands (n,m), with the terms (n,m) and (m,n) combined,
+    !stored in the columns of W_re and W_im that belong to the evaluation ev
     type(eval_t), intent(in) :: ev
     type(bands_t), intent(in) :: n, m
-    real(dp), intent(out) :: W_re(:), W_im(:)
+    integer, intent(in) :: np
+    real(dp), intent(inout), contiguous :: W_re(:,:), W_im(:,:)
 
-    real(dp), dimension(size(W_re)) :: re_mn, im_mn
+    real(dp), dimension(np) :: re_nm, im_nm, re_mn, im_mn
 
-    call pair_formula(ev%formula,ev%p,n,m,W_re,W_im)
+    call pair_formula(ev%formula,ev%p,n,m,re_nm,im_nm)
     select case (ev%pairs)
     case (PAIRS_ALL)
         call pair_formula(ev%formula,ev%p,m,n,re_mn,im_mn)
-        W_re = W_re + re_mn
-        W_im = W_im - im_mn
+        if (ev%col_re > 0) W_re(1:np,ev%col_re) = re_nm + re_mn
+        if (ev%col_im > 0) W_im(1:np,ev%col_im) = im_nm - im_mn
     case (PAIRS_SYMMETRIC)
-        W_re = 2*W_re
-        W_im = 2*W_im
+        if (ev%col_re > 0) W_re(1:np,ev%col_re) = 2*re_nm
+        if (ev%col_im > 0) W_im(1:np,ev%col_im) = 2*im_nm
     case (PAIRS_OCC_EMPTY)
         !E_n <= E_m, so the term (m,n) is zero
+        if (ev%col_re > 0) W_re(1:np,ev%col_re) = re_nm
+        if (ev%col_im > 0) W_im(1:np,ev%col_im) = im_nm
     end select
 end subroutine
 
-subroutine pair_products(mat1,mat2,pn,pm,P_re,P_im)
-    !real and imaginary parts of z_nm = mat1(n,m,i) mat2(m,n,j) for the pairs (pn,pm)
+subroutine pair_products(mat1,mat2,pn,pm,need_re,need_im,P_re,P_im)
+    !real and imaginary parts (if needed) of z_nm = mat1(n,m,i) mat2(m,n,j) for the
+    !pairs (pn,pm)
     complex(dp), intent(in) :: mat1(:,:,:), mat2(:,:,:)
     integer, intent(in) :: pn(:), pm(:)
+    logical, intent(in) :: need_re, need_im
     real(dp), intent(inout) :: P_re(:,:), P_im(:,:)
 
     real(dp), dimension(size(pn),size(mat1,3)) :: a_re, a_im
@@ -223,39 +252,19 @@ subroutine pair_products(mat1,mat2,pn,pm,P_re,P_im)
         end do
         do i=1,size(mat1,3)
             c = c + 1
-            do p=1,size(pn)
-                P_re(p,c) = a_re(p,i)*v_re(p) - a_im(p,i)*v_im(p)
-                P_im(p,c) = a_re(p,i)*v_im(p) + a_im(p,i)*v_re(p)
-            end do
+            if (need_re) P_re(1:size(pn),c) = a_re(:,i)*v_re - a_im(:,i)*v_im
+            if (need_im) P_im(1:size(pn),c) = a_re(:,i)*v_im + a_im(:,i)*v_re
         end do
     end do
 end subroutine
 
 subroutine add_product(n,P,W,xs)
-    !xs = xs + P^T W, with the first n rows of P and W. Columns of W that are zero
-    !(e.g. W_im for a formula that has only F_re) are skipped. W is overwritten.
+    !xs = xs + P^T W, with the first n rows of P and W
     integer, intent(in) :: n
-    real(dp), intent(in), contiguous :: P(:,:)
-    real(dp), intent(inout), contiguous :: W(:,:)
-    real(dp), intent(inout) :: xs(:,:)
-
-    real(dp) :: x1(size(xs,1),size(W,2))
-    integer :: cols(size(W,2)), q, nc
-
-    !move the nonzero columns to the front
-    nc = 0
-    do q=1,size(W,2)
-        if (all(W(1:n,q) == 0._dp)) cycle
-        nc = nc + 1
-        cols(nc) = q
-        if (nc < q) W(1:n,nc) = W(1:n,q)
-    end do
-    if (nc == 0) return
-
-    call dgemm('T','N',size(xs,1),nc,n,1._dp,P,size(P,1),W,size(W,1),0._dp,x1,size(xs,1))
-    do q=1,nc
-        xs(:,cols(q)) = xs(:,cols(q)) + x1(:,q)
-    end do
+    real(dp), intent(in), contiguous :: P(:,:), W(:,:)
+    real(dp), intent(inout), contiguous :: xs(:,:)
+    if (size(W,2) == 0) return
+    call dgemm('T','N',size(xs,1),size(W,2),n,1._dp,P,size(P,1),W,size(W,1),1._dp,xs,size(xs,1))
 end subroutine
 
 subroutine distribute(par,ev,xs,n_op12,X)

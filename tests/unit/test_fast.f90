@@ -14,6 +14,8 @@ use rspace_ft, only: rspace_ft_t
 use response_kernels, only: linres_eval_all
 use reference_formulas, only: linres_eval
 use eval_k_helpers, only: mat_ele
+use linres_formulas, only: param_t, bands_t, set_bands, pair_formula
+use formula_specs
 use openmx_pao_model_mod, only: openmx_pao_model
 implicit none
 integer :: ierr
@@ -25,6 +27,7 @@ call test_ft(.true.)
 call test_ft(.false.)
 call test_all_formulas()
 call test_degenerate()
+call test_declarations()
 call test_spin('mulliken')
 call test_spin('lowdin')
 call mpi_finalize(ierr)
@@ -152,6 +155,39 @@ subroutine test_all_formulas()
         ref = linres_eval(par%gammas(p(3)),par%Efs(p(2)),w,m1(:,:,3*(p(4)-1)+1:3*p(4)),v,f,zc,eps,T,par%omegas(p(5)))
         call assert_close_arr(X(:,l),reshape(ref,[9]),'linres_eval_all == linres_eval, formula '//achar(48+f/100)//achar(48+mod(f/10,10))//achar(48+mod(f,10)), &
             rtol=1.0e-10_dp,atol=1.0e-10_dp*maxval(abs(ref)))
+    end do
+end subroutine
+
+subroutine test_declarations()
+    !the optional declarations pairs and parts of all the first order formulas
+    integer, parameter :: np = 2000
+    type(formula_spec_t) :: fs
+    type(param_t) :: p
+    type(bands_t) :: n, m
+    real(dp), dimension(np) :: E1, E2, re_nm, im_nm, re_mn, im_mn
+    real(dp) :: tol
+    integer :: id
+    character(len=5) :: label
+    call random_number(E1)
+    call random_number(E2)
+    E1 = 4*E1 - 2
+    E2 = 4*E2 - 2
+    p = param_t(Ef=0.1_dp,gam=0.05_dp,omega=0.7_dp,eps=0.02_dp,T=300._dp,zero_cutoff=1000._dp)
+    call set_bands(n,E1,p)
+    call set_bands(m,E2,p)
+    do id = 1, 9999
+        fs = get_formula_spec(id)
+        if (.not. fs%valid .or. fs%kernel /= KERNEL_LINRES) cycle
+        write(label,'(I0)') id
+        call pair_formula(id,p,n,m,re_nm,im_nm)
+        call pair_formula(id,p,m,n,re_mn,im_mn)
+        tol = 1.0e-10_dp*max(maxval(abs(re_nm)),maxval(abs(im_nm)))
+        if (fs%parts == PARTS_RE) call assert_true(all(im_nm == 0._dp),'PARTS_RE: F_im = 0, formula '//label)
+        if (fs%parts == PARTS_IM) call assert_true(all(re_nm == 0._dp),'PARTS_IM: F_re = 0, formula '//label)
+        if (fs%pairs == PAIRS_SYMMETRIC) call assert_true(maxval(abs(re_nm-re_mn)) <= tol .and. &
+            maxval(abs(im_nm+im_mn)) <= tol,'PAIRS_SYMMETRIC, formula '//label)
+        if (fs%pairs == PAIRS_OCC_EMPTY) call assert_true(all((re_nm == 0._dp .and. im_nm == 0._dp) .or. &
+            (E1 <= p%Ef .and. E2 >= p%Ef)),'PAIRS_OCC_EMPTY, formula '//label)
     end do
 end subroutine
 
